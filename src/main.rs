@@ -3,6 +3,7 @@ mod app;
 mod data;
 mod gfx;
 mod motion;
+mod scan;
 mod video;
 
 fn main() {
