@@ -1,1 +1,6 @@
-{ "name": "Glow", "maker": "Game launcher", "version": "1", "modes": ["normal", "full"] }
+{
+  "name": "Glow", "maker": "Game launcher", "version": "1",
+  "normal": { "opens": "side", "back": "soft" },
+  "full": { "opens": "pop", "back": "sharp" },
+  "list": "grid"
+}

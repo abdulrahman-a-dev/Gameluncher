@@ -1,1 +1,5 @@
-{ "name": "Slices", "maker": "Game launcher", "version": "1", "modes": ["full"] }
+{
+  "name": "Slices", "maker": "Game launcher", "version": "1",
+  "full": { "opens": "in", "back": "sharp" },
+  "list": "strips"
+}

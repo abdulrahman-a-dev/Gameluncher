@@ -44,13 +44,11 @@ impl App {
     }
     /// The files of game `i` changed: load them again.
     fn new_pictures(&mut self, i: usize) {
-        for full in [false, true] {
-            self.backs.remove(&(i, full));
-            self.back_order.retain(|k| *k != (i, full));
-            self.asked.retain(|k| *k != (i, full));
-        }
+        self.backs.retain(|k, _| k.0 != i);
+        self.back_order.retain(|k| k.0 != i);
+        self.asked.retain(|k| k.0 != i);
         self.load_art(i);
-        if i == self.sel { self.back_shown = None; self.back() }
+        if i == self.sel { self.back_shown = None; self.back(); if self.open { self.page_shown = None; self.page_picture(true) } }
     }
 
     // ---- the pop-up
@@ -192,6 +190,7 @@ impl App {
         let files = self.files(i);
         let g = &mut self.lib.games[i];
         (g.steam, g.looked_up) = (Some(id), false);
+        self.about_id = None;
         // pictures of the wrong game go, the player's own stay
         for (_, k) in TABS { if g.from.get(k.name()).is_some_and(|u| !u.is_empty()) { g.from.remove(k.name()); if let Some(p) = files.path(k) { let _ = std::fs::remove_file(p); } } }
         self.edit.matches.clear();

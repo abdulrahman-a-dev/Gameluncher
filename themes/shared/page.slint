@@ -1,0 +1,169 @@
+// The open game: picture, trailer, logo, buttons and description. One page in three shapes, so every theme shows the same things.
+import { App, Move, Game, Block, CrossFade } from "app.slint";
+import { Look, Btn, Spot, Shut } from "parts.slint";
+
+// round button with a speaker; it stretches into a volume slider
+component Sound inherits Rectangle {
+    in property <bool> live;
+    property <bool> wide: over.has-hover || icon.has-hover || drag.has-hover || drag.pressed || (App.by-keys && App.focus == "sound");
+    property <float> level: App.muted ? 0 : App.volume;
+    width: wide ? 196px : 48px; height: 48px; border-radius: 24px; clip: true;
+    background: wide ? #000d : #000a;
+    animate width { duration: Move.t(300ms); easing: Move.ease; }
+    animate background { duration: Move.f(200ms); }
+    over := TouchArea {}
+    Path {
+        x: 12px; width: 24px; height: 24px; viewbox-width: 24; viewbox-height: 24; stroke: #fff; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
+        commands: App.muted ? "M4 9.5h3L12 5v14l-5-4.5H4z M16 9.5l5 5m0-5l-5 5" : "M4 9.5h3L12 5v14l-5-4.5H4z M16 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11";
+    }
+    icon := TouchArea { x: 0px; width: 48px; mouse-cursor: MouseCursor.pointer; clicked => { App.mute(); } }
+    Rectangle {
+        x: 52px; width: 128px;
+        opacity: wide ? 1 : 0;
+        animate opacity { duration: Move.f(200ms); }
+        Rectangle { height: 8px; border-radius: 4px; background: #fff5; }
+        Rectangle { x: 0px; height: 8px; width: 8px + (parent.width - 8px) * level; border-radius: 4px; background: #fff; }
+        Rectangle { x: (parent.width - 16px) * level; width: 16px; height: 16px; border-radius: 8px; background: #fff; border-width: App.level && App.by-keys ? 3px : 0px; border-color: #8dbdec; }
+        drag := TouchArea {
+            enabled: wide; mouse-cursor: MouseCursor.pointer;
+            function put() { App.set-volume(Math.clamp((self.mouse-x - 8px) / (self.width - 16px), 0, 1)); }
+            pointer-event(e) => { if e.kind == PointerEventKind.down { self.put(); } }
+            moved => { self.put(); }
+        }
+    }
+    Spot { name: "sound"; layer: 1; live: root.live; round: 24px; ink: #fff; pushed => { App.mute(); } }
+}
+
+component PageBtn inherits Btn {
+    in property <string> does;
+    layer: 1;
+    clicked => { App.action(does, self.mid-x, self.mid-y); }
+}
+
+export component GamePage inherits Rectangle {
+    in property <string> kind: "in";     // "in" fills the window, "side" is a panel, "pop" comes from the bottom
+    in property <length> window-height;
+    in property <bool> picture: true;    // false: something behind the page shows through
+    in property <bool> closes: true;
+    in property <float> logo-in: 1;      // fade up into place
+    in property <float> controls-in: 1;
+    in property <length> controls-rise: 28px;
+    in property <bool> live: App.open;
+
+    property <Game> game: App.games[App.selected];
+    property <bool> side: kind == "side";
+    property <bool> whole: kind == "in";
+    property <length> pad: side ? 24px : 64px;
+    property <length> art-h: side ? 300px : whole ? window-height : window-height * 0.6;
+    property <length> text: App.full ? 19px : 15px;
+    property <color> ink: whole ? #fff : Look.ink;
+    property <color> quiet: whole ? #ccd4da : Look.quiet;
+    property <length> play-h: App.full ? 64px : 52px;
+    property <length> logo-up: side ? 76px : !whole ? 88px : App.full ? 260px : 202px;
+    property <length> sound-up: side ? 16px : !whole ? 24px : App.full ? 196px : 138px;
+    property <length> about-y: whole ? window-height : side ? art-h + 24px + ctl-side.preferred-height + 10px : art-h + play-h + 52px;
+    property <length> long: about-y + about.preferred-height;
+    out property <length> content: long;
+    property <length> room: Math.max(0px, long - self.height);
+    changed room => { if live { App.page-room = room; } }
+    changed live => { if live { App.page-room = room; } }
+    init => { if live { App.page-room = room; } }
+
+    clip: true;
+    TouchArea { scroll-event(e) => { App.page-wheel(e.delta-y); return EventResult.accept; } }
+    Rectangle {
+        y: -App.page-scroll; height: Math.max(long, root.height);
+        art := Rectangle {
+            y: 0px; height: art-h; clip: !whole;
+            background: picture && !whole ? #000 : transparent;
+            if picture: CrossFade { width: 100%; height: 100%; a: App.page-a; b: App.page-b; b-on: App.page-b-on; time: App.fast ? 120ms : 450ms; }
+            Image {
+                source: App.video; width: 100%; height: 100%; image-fit: cover;
+                opacity: App.video-on ? 1 : 0; visible: self.opacity > 0;
+                animate opacity { duration: Move.f(App.fast ? 250ms : 900ms); easing: Move.css; }
+            }
+            Rectangle { background: whole ? @linear-gradient(180deg, #0c101300 52%, #0c1013e0 92%, #0c1013 100%) : @linear-gradient(180deg, #0000 40%, #000b 100%); }
+            Image {
+                property <length> most-w: side ? root.width * 0.64 : whole ? Math.min(root.width * 0.36, 560px) : Math.min(root.width * 0.46, 480px);
+                property <length> most-h: art-h * (whole ? 0.3 : 0.46);
+                source: game.logo;
+                // never larger than it is
+                width: Math.min(most-w, self.source.width * 1px); height: Math.min(most-h, self.source.height * 1px);
+                x: pad; y: art-h - logo-up - self.height + (1 - logo-in) * 18px;
+                image-fit: contain; horizontal-alignment: ImageHorizontalAlignment.left; vertical-alignment: ImageVerticalAlignment.bottom;
+                opacity: logo-in;
+            }
+            // a game without a logo shows its name
+            if game.logo.width <= 1: Text {
+                x: pad; width: root.width * (side ? 0.64 : 0.5); y: art-h - logo-up - self.height + (1 - logo-in) * 18px;
+                text: game.name; color: #fff; font-size: side ? 30px : 56px; font-weight: 700; wrap: word-wrap; opacity: logo-in; line-height-factor: 1.1 / Look.natural;
+            }
+            if App.has-trailer: Sound { x: pad; y: art-h - sound-up - 48px; live: root.live; opacity: controls-in; }
+        }
+        if !side: Rectangle {
+            x: pad; width: root.width - 2 * pad; height: play-h;
+            y: (whole ? window-height - (App.full ? 170px : 118px) : art-h + 26px) + (1 - controls-in) * controls-rise;
+            opacity: controls-in;
+            play := PageBtn { x: 0px; name: "play"; text: "Play"; does: "play"; main: true; play: true; deep: false; }
+            VerticalLayout {
+                x: play.width + 20px; alignment: center;
+                Text { text: game.hours; color: ink; font-size: text; font-weight: 700; line-height-factor: 1.4 / Look.natural; }
+                Text { text: game.when; color: quiet; font-size: text * 0.88; line-height-factor: 1.4 / Look.natural; }
+            }
+            HorizontalLayout {
+                x: parent.width - self.preferred-width; width: self.preferred-width; height: App.full ? 54px : 40px; y: (parent.height - self.height) / 2; spacing: 8px;
+                PageBtn { name: "favorite"; text: "Favorite"; does: "favorite"; star: game.favorite ? 2 : 1; dark: whole; }
+                PageBtn { name: "trailer"; text: App.trailer-word; does: "trailer"; dark: whole; }
+                PageBtn { name: "edit"; text: "Edit"; does: "edit"; dark: whole; }
+                PageBtn { name: "hide"; text: game.hidden ? "Unhide" : "Hide"; does: "hide"; dark: whole; }
+                PageBtn { name: "about"; text: "About ↓"; does: "about"; dark: whole; }
+            }
+        }
+        ctl-side := VerticalLayout {
+            visible: side; x: pad; y: art-h + 24px; width: root.width - 2 * pad; height: self.preferred-height; spacing: 12px;
+            if side: PageBtn { name: "play"; text: "Play"; does: "play"; main: true; play: true; stretch: true; }
+            if side: VerticalLayout {
+                padding-left: 2px; padding-bottom: 6px;
+                Text { height: 21px; vertical-alignment: center; text: game.hours; color: ink; font-weight: 700; }
+                Text { height: 18.5px; vertical-alignment: center; text: game.when; color: quiet; font-size: 13.2px; }
+            }
+            if side: FlexboxLayout {
+                spacing: 8px;
+                PageBtn { name: "favorite"; text: "Favorite"; does: "favorite"; star: game.favorite ? 2 : 1; }
+                PageBtn { name: "trailer"; text: App.trailer-word; does: "trailer"; }
+                PageBtn { name: "edit"; text: "Edit"; does: "edit"; }
+                PageBtn { name: "hide"; text: game.hidden ? "Unhide" : "Hide"; does: "hide"; }
+            }
+        }
+        if whole: Rectangle { y: about-y; height: Math.max(parent.height - about-y, 0px); background: #0c1013; }
+        about := VerticalLayout {
+            y: about-y; x: pad; width: Math.min(760px, root.width - 2 * pad); height: self.preferred-height;
+            padding-top: whole ? 50px : side ? 24px : 30px; padding-bottom: whole ? 100px : side ? 40px : 80px;
+            if App.about-short != "": Text { text: App.about-short; color: ink; font-size: text * 1.3; wrap: word-wrap; line-height-factor: 1.45 / Look.natural; opacity: 0.95; }
+            if App.about-short != "": FlexboxLayout {
+                padding-top: 20px; spacing-horizontal: 32px; spacing-vertical: 8px;
+                for d in [{ k: "Made by", v: App.about-by }, { k: "Released", v: App.about-date }, { k: "Type", v: App.about-type }]: VerticalLayout {
+                    Text { text: d.k; color: quiet; font-size: text * 0.88; line-height-factor: 1.4 / Look.natural; }
+                    Text { text: d.v == "" ? "Unknown" : d.v; color: ink; font-weight: 600; line-height-factor: 1.4 / Look.natural; font-size: text; wrap: word-wrap; }
+                }
+            }
+            for b in App.about: VerticalLayout {
+                // a long description costs time on every picture unless the part outside the window is invisible
+                visible: about-y + self.y < App.page-scroll + root.height && about-y + self.y + self.height > App.page-scroll;
+                padding-top: b.gap;
+                padding-left: b.kind == "l" ? 20px : 0px;
+                if b.kind == "h" || b.kind == "p" || b.kind == "l": Text {
+                    text: b.text; color: ink; wrap: word-wrap; opacity: b.kind == "h" ? 1 : 0.9;
+                    font-size: b.kind == "h" ? text * 1.35 : text; font-weight: b.kind == "h" ? 700 : 500;
+                    line-height-factor: (b.kind == "h" ? 1.25 : 1.6) / Look.natural;
+                    if b.kind == "l": Rectangle { x: -15px; y: text * 0.8 - 2.5px; width: 5px; height: 5px; border-radius: 2.5px; background: ink; }
+                }
+                if b.kind == "i" || b.kind == "v": Rectangle {
+                    height: b.wide > 0px ? self.width * (b.high / b.wide) : 200px; border-radius: 10px; clip: true; background: #ffffff14;
+                    Image { width: 100%; height: 100%; source: b.picture; image-fit: cover; }
+                }
+            }
+        }
+        if closes: Shut { x: parent.width - 56px; y: 16px; layer: 1; name: "close"; live: root.live; clicked => { App.close(); } }
+    }
+}

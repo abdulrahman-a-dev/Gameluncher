@@ -9,14 +9,25 @@ export struct Game {
     tall: image,        // full size cover
     bloom: image,       // the cover's own colors, blurred, for the light behind it
     logo: image,
-    accent: color,
+    icon: image,
+    accent: color,      // for dark themes
+    accent-deep: color, // for light themes, with white on it
     on-accent: color,
     glow: color,
     slot: int,          // place in the list; kept while the game is filtered out
     shown: bool,
     jump: bool,         // came back into the list: appear at the new place, do not glide there
     fresh: bool,        // just added: rise into place
+    favorite: bool,
+    hidden: bool,
 }
+
+// one piece of a game's description
+// kind: "h" heading, "p" text, "l" a point in a list, "i" picture, "v" moving picture. gap: room above it
+export struct Block { kind: string, text: string, picture: image, wide: length, high: length, gap: length }
+
+// one line in Settings
+export struct Setting { kind: string, label: string, note: string, options: [string], value: int }
 
 // one game that was found, in the Add games pop-up
 export struct Find {
@@ -38,7 +49,9 @@ export global App {
     in property <int> count;
     in property <int> selected;
     in property <bool> fast;             // moving fast: use the short version of every movement
-    in property <bool> glide;            // places changed because the list changed, not the window size
+    in property <duration> glide;        // how long games take to a new place; 0 while the window changes size
+    in property <bool> calm;             // reduce motion: nothing moves, only short fades
+    in property <int> edge;              // light around the selected cover: 0 Light, 1 Spill, 2 Combined
     in property <bool> full;
     in property <string> query;
 
@@ -55,13 +68,31 @@ export global App {
     in property <float> bloom-light;
     out property <length> rim-margin: 64px;
 
-    // Slices: places worked out by the launcher, because each depends on all before it
-    in property <[Slice]> slices;
+    // lists where each place depends on all before it ("strips" and "lines" in theme.json): worked out by the launcher
+    in property <[Slice]> slices;        // along the list: x is where it starts, w how long it is
+    callback measured(int, length, length); // lines: a row says how high it is and how wide the list must be
+    in property <length> list-wide;
+    in property <bool> peek;             // always-open pages: the list is in view, over the page
     in property <image> soft-cover;      // the selected cover with softened sides
 
     // the open game
     in property <bool> open;
-    in property <image> page-back;
+    in property <image> page-a;          // two pictures of the open game that cross-fade
+    in property <image> page-b;
+    in property <bool> page-b-on;
+    in property <length> page-scroll;
+    in-out property <length> page-room;  // how far the page can scroll, told by the page
+    in property <bool> has-trailer;
+    in property <string> trailer-word: "Trailer on";
+    in property <float> volume;          // 0 to 1
+    in property <bool> level;            // left and right change the volume now
+    in property <string> about-short;
+    in property <string> about-by;
+    in property <string> about-date;
+    in property <string> about-type;
+    in property <[Block]> about;
+    callback set-volume(float);
+    callback page-wheel(length);
     in property <image> video;
     in property <bool> video-on;
     in property <bool> muted: true;
@@ -100,6 +131,34 @@ export global App {
     callback choose-steam(int);
     callback find-on-steam(string);
 
+    // Settings
+    in property <[string]> settings-parts;
+    in property <int> settings-part;
+    in property <[Setting]> settings;
+    callback settings-to(int);
+    callback set-to(int, int);           // line, option
+
+    // Keyboard and controller. Everything that can be pressed is a `Spot`; the launcher finds the nearest one in a direction
+    in property <string> focus;          // the spot that has it, "" while it is on the games
+    in property <bool> by-keys;          // show where the focus is: the mouse is not in use
+    in property <int> ask;               // changes when the launcher wants to know where every spot is
+    in property <int> push;              // changes when the one with the focus is pressed
+    in property <int> buttons;           // drawn in hints: 0 Xbox, 1 PlayStation
+    callback spot(string, int, length, length, length, length);
+    callback new-id() -> string;
+    in-out property <bool> typing;       // a text field has the keyboard
+    // the on-screen keyboard. `typed` goes to the search, or to the field that has the focus
+    in property <bool> keys-on;
+    in property <bool> keys-search;
+    in property <string> typed;
+    in property <int> typed-done;
+    in property <string> field;          // the spot that takes the letters
+    in property <length> reveal-y;       // scroll a pop-up so that this is in view
+    in property <length> reveal-h;
+    in property <int> reveal;
+    callback write(string);
+    callback type-key(string);
+
     callback action(string, length, length);
     callback sort-by(int);
     callback pick(int, int);             // row, answer
@@ -121,35 +180,34 @@ export global Move {
     out property <easing> spring: cubic-bezier(0.397, 1.203, 0.218, 1.01);
     out property <easing> widen: cubic-bezier(0.7, 0, 0.15, 1);
     out property <easing> css: cubic-bezier(0.25, 0.1, 0.25, 1);
+    // use these around every time, so that the speed setting and "reduce motion" work: `t` for movement, `f` for fades
+    public pure function t(d: duration) -> duration { return App.calm ? 0ms : d; }
+    public pure function f(d: duration) -> duration { return App.calm ? Math.min(d, 100ms) : d; }
 }
 
 // two pictures that cross-fade
-export component Backdrop inherits Rectangle {
-    for on[i] in [!App.back-b-on, App.back-b-on]: Image {
-        width: 100%; height: 100%;
-        image-fit: cover;
-        source: i == 0 ? App.back-a : App.back-b;
-        opacity: on ? 1 : 0;
-        animate opacity { duration: App.fast ? 250ms : 600ms; easing: Move.css; }
+export component CrossFade inherits Rectangle {
+    in property <image> a;
+    in property <image> b;
+    in property <bool> b-on;
+    in property <duration> time: 600ms;
+    // written out twice: Slint makes the items of a `for` anew when its list changes, and new items do not fade
+    Image {
+        width: 100%; height: 100%; image-fit: cover; source: a; opacity: b-on ? 0 : 1;
+        animate opacity { duration: Move.f(time); easing: Move.css; }
+    }
+    Image {
+        width: 100%; height: 100%; image-fit: cover; source: b; opacity: b-on ? 1 : 0;
+        animate opacity { duration: Move.f(time); easing: Move.css; }
     }
 }
+export component Backdrop inherits CrossFade { a: App.back-a; b: App.back-b; b-on: App.back-b-on; time: App.fast ? 250ms : 600ms; }
 
 export component Keys inherits FocusScope {
     init => { self.focus(); }
-    // a text field in a pop-up may have taken the keyboard
-    property <bool> busy: App.popup-on;
-    changed busy => { if !busy { self.focus(); } }
+    // a text field may have taken the keyboard
+    property <bool> free: !App.typing;
+    changed free => { if free { self.focus(); } }
     key-pressed(e) => { return App.key(e.text, e.repeat) ? EventResult.accept : EventResult.reject; }
     key-released(e) => { App.key-up(e.text); return EventResult.accept; }
-}
-
-export component Hint inherits HorizontalLayout {
-    in property <string> letter;
-    in property <string> text;
-    spacing: 8px;
-    Rectangle {
-        width: 28px; height: 28px; border-radius: 14px; background: #eef0f3;
-        Text { text: letter; color: #0d0f12; font-size: 14px; font-weight: 700; }
-    }
-    Text { text: root.text; color: #eef0f3; font-size: 17px; font-weight: 500; vertical-alignment: center; }
 }

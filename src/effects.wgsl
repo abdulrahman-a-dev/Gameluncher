@@ -21,7 +21,9 @@ fn round_box(q: vec2f, half: vec2f, r: f32) -> f32 {
 fn over(top: vec4f, under: vec4f) -> vec4f { return top + under * (1. - top.a); }
 fn stops(x: f32, x0: f32, a0: f32, x1: f32, a1: f32) -> f32 { return mix(a0, a1, clamp((x - x0) / (x1 - x0), 0., 1.)); }
 
-@fragment fn fs(in: Out) -> @location(0) vec4f {
+// Slint wants colors that are not multiplied by their alpha
+@fragment fn fs(in: Out) -> @location(0) vec4f { let c = paint(in); return vec4f(c.rgb / max(c.a, 0.0001), c.a); }
+fn paint(in: Out) -> vec4f {
   if (e.mode > 0.5) {
     // the cover with softened sides
     let x = min(in.uv.x, 1. - in.uv.x);

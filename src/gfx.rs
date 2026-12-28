@@ -48,7 +48,8 @@ impl Gfx {
         let (device, queue) = wait(adapter.request_device(&wgpu::DeviceDescriptor {
             required_limits: adapter.limits(),
             required_features: adapter.features() & Clock::NEEDS,
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            // small blocks: with larger ones a few leftovers of the covers' upload keep 100 MB alive
+            memory_hints: wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: 8 << 20..8 << 20 },
             ..Default::default()
         })).expect("could not open the graphics card");
         let shader = device.create_shader_module(wgpu::include_wgsl!("effects.wgsl"));
@@ -71,6 +72,9 @@ impl Gfx {
         });
         Self { instance, adapter, device, queue, pipe, sampler, uniform }
     }
+
+    /// What another thread needs to share pictures with this card.
+    pub fn parts(&self) -> (wgpu::Adapter, wgpu::Device) { (self.adapter.clone(), self.device.clone()) }
 
     pub fn draw(&self, target: &wgpu::Texture, picture: &wgpu::Texture, e: Effect) {
         let bytes = unsafe { std::slice::from_raw_parts((&raw const e).cast::<u8>(), size_of::<Effect>()) };
@@ -112,12 +116,8 @@ pub fn texture(device: &wgpu::Device, w: u32, h: u32) -> wgpu::Texture {
     })
 }
 
-/// Send a picture to the graphics card. Works from any thread. Slint wants premultiplied colors.
-pub fn upload(device: &wgpu::Device, queue: &wgpu::Queue, mut p: RgbaImage) -> wgpu::Texture {
-    for px in p.pixels_mut() {
-        let a = px[3] as u32;
-        if a < 255 { for c in 0..3 { px[c] = ((px[c] as u32 * a + 127) / 255) as u8 } }
-    }
+/// Send a picture to the graphics card. Works from any thread. Slint multiplies the colors by the alpha itself.
+pub fn upload(device: &wgpu::Device, queue: &wgpu::Queue, p: RgbaImage) -> wgpu::Texture {
     let t = texture(device, p.width(), p.height());
     // in strips, so a big background never holds up the frame being drawn
     let (w, row) = (p.width(), p.width() as usize * 4);
@@ -162,7 +162,14 @@ pub fn fill(p: &RgbaImage, w: u32, h: u32) -> RgbaImage {
 /// Like CSS `object-fit: contain`, never larger than it is.
 pub fn inside(p: &RgbaImage, w: u32, h: u32) -> RgbaImage {
     let k = (w as f32 / p.width() as f32).min(h as f32 / p.height() as f32).min(1.);
-    imageops::resize(p, ((p.width() as f32 * k) as u32).max(1), ((p.height() as f32 * k) as u32).max(1), FilterType::Triangle)
+    let p = imageops::resize(p, ((p.width() as f32 * k) as u32).max(1), ((p.height() as f32 * k) as u32).max(1), FilterType::Triangle);
+    // empty pixels take the color beside them, or a logo gets a dark edge when the card scales it
+    let mut o = p.clone();
+    for (x, y, px) in o.enumerate_pixels_mut().filter(|x| x.2[3] == 0) {
+        let near = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().filter_map(|(a, b)| p.get_pixel_checked(x.wrapping_add_signed(*a), y.wrapping_add_signed(*b))).max_by_key(|q| q[3]);
+        if let Some(q) = near { *px = image::Rgba([q[0], q[1], q[2], 0]) }
+    }
+    o
 }
 
 fn tint(p: &mut RgbaImage, saturate: f32, brightness: f32) {
@@ -180,17 +187,16 @@ pub fn blurred_stage(hero: &RgbaImage) -> RgbaImage {
 }
 
 /// The light behind a cover, made from its own colors. Matches the picture box in the Glow theme (1.6 x 1.4 covers).
-pub fn bloom(cover: &RgbaImage) -> RgbaImage {
-    let small = fill(cover, 50, 76);
-    let mut p = RgbaImage::new(84, 110);
-    // spread the edge colors outwards so that blurring only fades the alpha, not the color
-    for (x, y, px) in p.enumerate_pixels_mut() {
-        let (cx, cy) = (x as i32 - 17, y as i32 - 17);
-        *px = *small.get_pixel(cx.clamp(0, 49) as u32, cy.clamp(0, 75) as u32);
-        if cx < 0 || cy < 0 || cx > 49 || cy > 75 { px[3] = 0 }
-    }
-    let mut p = imageops::fast_blur(&p, 7.5);
-    tint(&mut p, 1.9, 1.25);
+/// `spill`: the wider light of Spill and Combined, for a box of 2.8 x 2.4 covers.
+pub fn bloom(cover: &RgbaImage, spill: bool) -> RgbaImage {
+    let ((w, h), (bw, bh), blur, saturate, light) = if spill { ((40, 59), (84, 108), 8.3, 2.2, 1.5) } else { ((50, 76), (84, 110), 7.5, 1.9, 1.25) };
+    let small = fill(cover, w, h);
+    // blurred with the colors weighed by the alpha, and in fractions: far out there is little of both
+    let mut p = image::Rgba32FImage::new(bw, bh);
+    for (x, y, px) in small.enumerate_pixels() { p.put_pixel(x + (bw - w) / 2, y + (bh - h) / 2, image::Rgba(px.0.map(|c| c as f32 / 255.))) }
+    let p = imageops::fast_blur(&p, blur);
+    let mut p = RgbaImage::from_fn(bw, bh, |x, y| { let [r, g, b, a] = p.get_pixel(x, y).0; image::Rgba([r / a.max(1e-6), g / a.max(1e-6), b / a.max(1e-6), a].map(|c| (c * 255.).round() as u8)) });
+    tint(&mut p, saturate, light);
     p
 }
 

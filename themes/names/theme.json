@@ -1,0 +1,6 @@
+{
+  "name": "Names", "maker": "Game launcher", "version": "1",
+  "normal": { "opens": "always", "back": "sharp" },
+  "full": { "opens": "always", "back": "sharp" },
+  "list": "lines"
+}

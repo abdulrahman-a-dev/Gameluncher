@@ -17,7 +17,7 @@ use windows::{
 const RING: usize = 3;
 const SIZE: (u32, u32) = (1920, 1080);
 
-pub enum Cmd { Load(String), Play, Stop, Sound(bool, f64) }
+pub enum Cmd { Load(String), Play, Pause, Stop, Sound(bool, f64) }
 
 /// Newest picture: which texture, and the fence value that says it is finished. Packed as value * RING + index.
 #[derive(Default)]
@@ -31,11 +31,14 @@ pub struct Player {
     seen: u64,
 }
 
+// Direct3D 12 fences may be used from any thread
+unsafe impl Send for Player {}
+
 impl Player {
-    pub fn new(g: &Gfx, wake: impl Fn() + Send + 'static) -> Result<Self> {
+    pub fn new((adapter, device): &(wgpu::Adapter, wgpu::Device), wake: impl Fn() + Send + 'static) -> Result<Self> {
         unsafe {
-            let dx12 = g.device.as_hal::<hal::api::Dx12>().ok_or(E_FAIL)?;
-            let card: IDXGIAdapter = g.adapter.as_hal::<hal::api::Dx12>().ok_or(E_FAIL)?.as_raw().cast()?;
+            let dx12 = device.as_hal::<hal::api::Dx12>().ok_or(E_FAIL)?;
+            let card: IDXGIAdapter = adapter.as_hal::<hal::api::Dx12>().ok_or(E_FAIL)?.as_raw().cast()?;
             let mut dev = None;
             D3D11CreateDevice(&card, D3D_DRIVER_TYPE_UNKNOWN, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
                 None, D3D11_SDK_VERSION, Some(&mut dev), None, None)?;
@@ -66,7 +69,7 @@ impl Player {
                 CloseHandle(h)?;
                 let size = wgpu::Extent3d { width: SIZE.0, height: SIZE.1, depth_or_array_layers: 1 };
                 let raw = hal::dx12::Device::texture_from_raw(r.ok_or(E_FAIL)?, FORMAT, wgpu::TextureDimension::D2, size, 1, 1);
-                textures.push(g.device.create_texture_from_hal::<hal::api::Dx12>(raw, &wgpu::TextureDescriptor {
+                textures.push(device.create_texture_from_hal::<hal::api::Dx12>(raw, &wgpu::TextureDescriptor {
                     label: None, size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: FORMAT,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[],
                 }, wgpu::TextureUses::PRESENT));
@@ -132,6 +135,7 @@ fn run(dev: ID3D11Device5, fence: ID3D11Fence, pics: Vec<ID3D11Texture2D>, rx: R
             match if playing { rx.recv_timeout(Duration::from_millis(3)) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) } {
                 Ok(Cmd::Load(url)) => { failed.lock().unwrap().take(); engine.SetSource(&BSTR::from(url))?; engine.Load()?; }
                 Ok(Cmd::Play) => { engine.Play()?; playing = true }
+                Ok(Cmd::Pause) => { playing = false; engine.Pause()? }
                 Ok(Cmd::Stop) => { playing = false; engine.Pause()?; engine.SetSource(&BSTR::new()).ok(); }
                 Ok(Cmd::Sound(on, volume)) => { engine.SetMuted(!on)?; engine.SetVolume(volume)?; }
                 Err(RecvTimeoutError::Timeout) => {}

@@ -20,6 +20,7 @@ pub struct Game {
     pub added: i64,
     pub favorite: bool,
     pub hidden: bool,
+    pub no_trailer: bool,
     /// Pictures were looked for, and everything that exists was reached.
     pub looked_up: bool,
     /// Where each picture came from; empty for the player's own file.

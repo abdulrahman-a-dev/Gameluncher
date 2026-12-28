@@ -62,6 +62,16 @@ impl<D: Copy + PartialEq> Held<D> {
     }
 }
 
+/// Names: is the mouse on its way from a name to the page? Then the names it crosses must not take over.
+/// `from` is where it was up to 120 ms ago. It has to go more sideways than up or down, inside the triangle to the list's right edge.
+pub fn aiming(from: Option<(f32, f32)>, (x, y): (f32, f32), right: f32, high: f32) -> bool {
+    let Some((ax, ay)) = from else { return false };
+    let dx = x - ax;
+    if dx < 3. || dx <= (y - ay).abs() || right <= ax { return false }
+    let k = dx / (right - ax);
+    y >= ay * (1. - k) - 2. && y <= ay + (high - ay) * k + 2.
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +102,15 @@ mod tests {
         assert!(biggest < 236. / 5., "moved {biggest} px in one frame");
         assert_eq!(off, 0, "selected game left the screen");
         assert!((c.pos - (content - view)).abs() < 1.);
+    }
+    #[test]
+    fn heading_for_the_page_is_not_choosing() {
+        let a = |to| aiming(Some((200., 500.)), to, 800., 1000.);
+        assert!(a((260., 520.)) && a((260., 470.)), "sideways");
+        assert!(!a((260., 570.)), "more down than sideways");
+        assert!(!a((202., 500.)) && !a((100., 500.)), "hardly moved, or away from the page");
+        assert!(!aiming(None, (260., 520.), 800., 1000.));
+assert!(!aiming(Some((200., 100.)), (260., 45.), 800., 1000.), "sideways, but outside the triangle");
     }
     #[test]
     fn holding_repeats_in_one_rhythm() {

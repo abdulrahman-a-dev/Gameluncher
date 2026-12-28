@@ -28,9 +28,11 @@ fn question(f: &Found, roots: &[PathBuf]) -> (String, Vec<String>) {
 }
 
 impl App {
-    pub fn popup(&self) -> bool { self.popup_on }
     pub fn open_popup(&mut self, what: &'static str, from: [f32; 2]) {
         self.held.clear();
+        if self.keys_on { self.keyboard(false) }
+        if !self.popup_on { self.before.push(self.focus.clone()); self.focus(""); }
+        self.want = 3;
         (self.popup, self.popup_on) = (what, true);
         self.set("popup", Value::String(what.into()));
         self.set("popup-x", num(from[0]));
@@ -38,7 +40,9 @@ impl App {
         self.set("popup-on", Value::Bool(true));
     }
     pub fn close_popup(&mut self) {
-        self.popup_on = false;
+        if !std::mem::take(&mut self.popup_on) { return }
+        let f = self.before.pop().unwrap_or_default();
+        self.focus(&f);
         self.set("popup-on", Value::Bool(false));
         self.closed();
         self.inst.window().request_redraw();
@@ -64,7 +68,16 @@ impl App {
             "folder" => self.choose_path(true, |a, p| a.folder(p, true)),
             "edit" => self.edit(at),
             "own-picture" => self.choose_path(false, |a, p| a.own_picture(p)),
-            "settings" => self.say("Settings are not built yet"),
+            "settings" => { self.dress_settings(); self.open_popup("settings", at) }
+            "enter" => self.enter(),
+            "back" => self.go_back(),
+            "favorite" => self.favorite(),
+            "hide" => self.hide(),
+            "trailer" => self.trailer_on_off(),
+            "about" => self.to_about(),
+            "list" => self.peek(true),
+            "play" => self.say("Starting games comes with the next step"),
+            "search" => { self.typing_search(true); let q = self.query.clone(); self.set_typed(q); self.keyboard(true) }
             _ => {}
         }
         self.inst.window().request_redraw();
@@ -142,8 +155,7 @@ impl App {
 
     /// Windows' own window to choose a file or folder. It runs beside ours, so ours keeps moving.
     pub fn choose_path(&self, folder: bool, then: fn(&mut App, PathBuf)) {
-        use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let owner = self.inst.window().with_winit_window(|w| match w.window_handle().map(|h| h.as_raw()) { Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(), _ => 0 }).unwrap_or(0);
+        let owner = self.hwnd();
         std::thread::spawn(move || {
             use windows::Win32::{Foundation::HWND, System::Com::*, UI::Shell::*};
             let chosen = unsafe { (|| {

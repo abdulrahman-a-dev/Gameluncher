@@ -1,53 +1,68 @@
 import "fonts/onest.ttf";
-import { App, Move, Game, Place, Backdrop, Keys, Hint } from "@launcher/app.slint";
-import { Bar, Notice, Popups, Empty } from "@launcher/parts.slint";
+import { App, Move, Game, Place, Backdrop, Keys } from "@launcher/app.slint";
+import { Look, Bar, Notice, Popups, Empty, Nothing, Hints, Typing, Star } from "@launcher/parts.slint";
+import { GamePage } from "@launcher/page.slint";
 export { App }
 
 component Cover {
     in property <Game> game;
     in property <int> index;
+    in property <bool> near;             // on the screen or just outside. The others cost time on every picture unless they are invisible
     property <bool> on: App.selected == index;
     property <int> light: App.lit[0] == index ? 0 : App.lit[1] == index ? 1 : App.lit[2] == index ? 2 : -1;
     property <bool> lit: light == App.lit-now;
     property <length> high: self.width * 1.5;
+    // Spill and Combined: a bigger cover, the others step aside and go dark
+    property <bool> spill: App.full && App.edge > 0;
+    property <int> aside: !spill || on ? 0 : game.slot < App.games[App.selected].slot ? -1 : 1;
+    property <float> big: spill ? 1.12 : 1.055;
 
     opacity: game.shown ? 1 : 0;
-    visible: self.opacity > 0;
-    animate opacity { duration: game.shown ? 380ms : 240ms; delay: game.shown ? 90ms : 0ms; easing: game.shown ? Move.ease : ease-in; }
+    visible: near && self.opacity > 0;
+    animate opacity { duration: Move.f(game.shown ? 380ms : 240ms); delay: game.shown ? Move.t(90ms) : 0ms; easing: game.shown ? Move.ease : ease-in; }
     // a game that was just added rises into place
     property <float> up: 0;
     init => { up = 1; }
-    animate up { duration: game.fresh ? 700ms : 0ms; easing: Move.spring; }
+    animate up { duration: game.fresh ? Move.t(700ms) : 0ms; easing: Move.spring; }
     transform-scale: game.shown ? 1 : 0.86;
-    animate transform-scale { duration: game.shown ? 380ms : 240ms; delay: game.shown ? 90ms : 0ms; easing: game.shown ? Move.ease : ease-in; }
+    animate transform-scale { duration: Move.t(game.shown ? 380ms : 240ms); delay: game.shown ? Move.t(90ms) : 0ms; easing: game.shown ? Move.ease : ease-in; }
 
     Rectangle {
-        y: (1 - up) * 60px;
+        y: (1 - up) * 60px; x: aside * 16px;
+        animate x { duration: Move.t(App.fast ? 120ms : 450ms); easing: Move.ease; }
         transform-scale: 0.85 + 0.15 * up; opacity: up;
         if App.full: Image {
             source: light >= 0 ? game.bloom : @image-url("");
-            width: root.width * 1.6; height: high * 1.4;
+            // the picture is made for exactly this box: 30 px of blur around the cover, or 58 px for Spill
+            width: root.width * (spill ? 2.8 : 1.6); height: high * (spill ? 2.4 : 1.4);
             x: (root.width - self.width) / 2; y: (high - self.height) / 2;
             opacity: lit ? App.bloom-light : 0;
-            animate opacity { duration: lit ? 0ms : App.fast ? 100ms : 220ms; }
-            transform-scale: 1.055 * App.bloom-size;
+            animate opacity { duration: lit ? 0ms : Move.f(App.fast ? 100ms : 220ms); }
+            transform-scale: big * App.bloom-size;
+            transform-origin: { x: self.width / 2, y: self.height / 2 + (spill ? high * 0.35 : 0px) };
         }
         grow := Rectangle {
             y: 0px; height: high;
-            transform-scale: on ? 1.055 : 1;
-            animate transform-scale { duration: App.fast ? 120ms : App.full ? 450ms : 350ms; easing: App.fast ? Move.ease : Move.spring; }
+            transform-scale: on ? big : 1;
+            transform-origin: { x: self.width / 2, y: self.height * (spill ? 0.85 : 0.5) };
+            animate transform-scale { duration: Move.t(App.fast ? 120ms : App.full ? 450ms : 350ms); easing: App.fast ? Move.ease : Move.spring; }
             if !(App.full && on): Rectangle {
                 border-radius: 12px;
                 background: #000;
                 drop-shadow-color: on ? game.glow.with-alpha(0.5) : #0007;
                 drop-shadow-blur: on ? 50px : 26px;
                 drop-shadow-offset-y: on ? 18px : 10px;
-                animate drop-shadow-color, drop-shadow-blur, drop-shadow-offset-y { duration: App.fast ? 100ms : 300ms; easing: Move.css; }
+                animate drop-shadow-color, drop-shadow-blur, drop-shadow-offset-y { duration: Move.f(App.fast ? 100ms : 300ms); easing: Move.css; }
             }
             Rectangle {
                 border-radius: 12px;
                 clip: true;
                 Image { source: game.cover; width: 100%; height: 100%; image-fit: cover; }
+                // shortcut: black instead of also taking 30% of the color out; under 42% light the difference does not show
+                if App.full: Rectangle {
+                    background: #000; opacity: spill && !on ? 0.58 : 0;
+                    animate opacity { duration: Move.f(App.fast ? 100ms : 350ms); easing: Move.css; }
+                }
             }
         }
         if App.full: Image {
@@ -55,12 +70,15 @@ component Cover {
             x: -App.rim-margin; y: -App.rim-margin;
             width: root.width + 2 * App.rim-margin; height: high + 2 * App.rim-margin;
             opacity: lit ? 1 : 0;
-            animate opacity { duration: lit ? 0ms : App.fast ? 100ms : 220ms; }
-            transform-scale: 1.055;
+            animate opacity { duration: lit ? 0ms : Move.f(App.fast ? 100ms : 220ms); }
+            transform-scale: big;
+            transform-origin: { x: self.width / 2, y: App.rim-margin + high * (spill ? 0.85 : 0.5) };
         }
+        if game.favorite: Star { x: 0px; y: high + (App.full ? 31px : 17px); full: true; ink: #eef0f3; }
         Text {
-            y: high + (App.full ? 26px : 14px);
-            width: 100%;
+            property <length> room: game.favorite ? 18px : 0px;
+            x: room; y: high + (App.full ? 26px : 14px);
+            width: parent.width - room;
             text: game.name; color: #eef0f3; overflow: elide;
             font-size: App.full ? 19px : 15px; font-weight: 600;
         }
@@ -87,8 +105,12 @@ export component Theme inherits Window {
     default-font-size: 15px;
     default-font-weight: 500;
 
-    property <int> cols: Math.max(1, Math.floor((self.width - 74px) / 194px));
-    property <length> cover: (self.width - 96px - (cols - 1) * 22px) / cols;
+    // an open game takes the right side; the covers and the bar make room
+    property <bool> beside: App.open && !App.full;
+    property <length> room: self.width - 48px - (beside ? 470px : 48px);
+    out property <int> columns: App.full ? 1 : Math.max(1, Math.floor((room + 22px) / 194px));
+    property <int> cols: Math.max(1, Math.floor((room + 22px) / 194px));
+    property <length> cover: (room - (cols - 1) * 22px) / cols;
     property <length> line-step: cover * 1.5 + 83.9px;
 
     public pure function place(slot: int) -> Place {
@@ -113,23 +135,54 @@ export component Theme inherits Window {
         for game[i] in App.games: Cover {
             property <Place> at: place(game.slot);
             game: game; index: i;
+            near: App.full ? self.x + self.width * 2 > App.camera && self.x - self.width < App.camera + root.width : self.y + self.height + 80px > App.camera && self.y - 80px < App.camera + root.height;
             x: at.x; y: at.y; width: at.w; height: at.h;
-            animate x, y { duration: App.glide && !game.jump ? 520ms : 0ms; easing: Move.ease; }
+            animate x, y { duration: game.jump ? 0ms : Move.t(App.glide); easing: Move.ease; }
+            animate width { duration: Move.t(App.glide); easing: Move.ease; }
         }
     }
 
     if App.library-empty: Empty { width: 100%; height: 100%; }
+    Nothing { x: App.full ? 64px : 88px; y: App.full ? root.height - 300px : 104px; }
     if !App.full: Rectangle {
+        property <float> aside: beside ? 1 : 0;
+        animate aside { duration: Move.t(500ms); easing: Move.ease; }
+        x: (parent.width - self.width) / 2 - aside * 226px;
         y: parent.height - 80px; height: 56px; width: bar.preferred-width + 16px;
         border-radius: 18px; background: #1b1f25f2;
         drop-shadow-blur: 40px; drop-shadow-offset-y: 14px; drop-shadow-color: #0009;
         bar := Bar { x: 8px; y: 8px; width: self.preferred-width; }
     }
-    Notice { x: (parent.width - self.width) / 2; y: parent.height - (App.full ? 110px : 140px); }
-    if App.full: HorizontalLayout {
-        x: parent.width - self.preferred-width - 48px; y: parent.height - 54px; spacing: 22px; height: 28px; width: self.preferred-width;
-        Hint { letter: "A"; text: "Open"; } Hint { letter: "B"; text: "Back"; } Hint { letter: "Y"; text: "Leave full screen"; }
+    if App.full: Hints { x: parent.width - self.preferred-width - 48px; y: parent.height - 54px; width: self.preferred-width; }
+
+    // normal mode: the open game in a panel at the side
+    if !App.full: Rectangle {
+        property <float> t: App.open ? 1 : 0;
+        animate t { duration: Move.t(App.open ? 500ms : 300ms); easing: Move.ease; }
+        visible: t > 0; opacity: t;
+        x: parent.width - 436px + (1 - t) * 460px; y: 16px; width: 420px; height: parent.height - 32px;
+        border-radius: 22px; background: Look.card;
+        drop-shadow-blur: 70px; drop-shadow-offset-y: 20px; drop-shadow-color: #000a;
+        Rectangle { border-radius: 22px; clip: true; GamePage { width: 100%; height: 100%; kind: "side"; window-height: root.height; } }
     }
+    // full screen: from the bottom
+    if App.full: Rectangle {
+        property <float> t: App.open ? 1 : 0;
+        animate t { duration: Move.t(App.open ? 600ms : 300ms); easing: Move.ease; }
+        property <float> shade: App.open ? 1 : 0;
+        animate shade { duration: Move.f(300ms); easing: Move.ease; }
+        visible: shade > 0;
+        Rectangle { background: #000; opacity: shade * 0.6; }
+        TouchArea { enabled: App.open; clicked => { App.close(); } scroll-event(e) => { return EventResult.accept; } }
+        Rectangle {
+            height: Math.min(pop.content, root.height * 0.88); y: root.height - self.height * t; opacity: shade;
+            border-top-left-radius: 22px; border-top-right-radius: 22px; background: Look.card; clip: true;
+            TouchArea {}
+            pop := GamePage { width: 100%; height: 100%; kind: "pop"; window-height: root.height; }
+        }
+    }
+    Notice { x: (parent.width - self.width) / 2; y: parent.height - (App.full ? 110px : 140px); }
     Popups { width: 100%; height: 100%; }
+    if App.full: Typing { x: (root.width - self.width) / 2; y: 40px; }
     Keys {}
 }

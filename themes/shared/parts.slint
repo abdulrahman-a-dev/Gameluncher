@@ -1,5 +1,5 @@
 // The bar, buttons and pop-ups. A theme sets its own colors and corners in `Look` and places these where it wants.
-import { App, Move, Find, Pic } from "app.slint";
+import { App, Move, Find, Pic, Setting } from "app.slint";
 
 export global Look {
     in-out property <color> back: #0d0f12;
@@ -11,33 +11,81 @@ export global Look {
     in-out property <color> fill-over: #ffffff26;
     in-out property <length> corner: 10px;      // buttons
     in-out property <length> card-corner: 22px; // pop-ups
-    out property <color> accent: App.library-empty ? #8dbdec : App.games[App.selected].accent;
-    out property <color> on-accent: App.library-empty ? #0b0d10 : App.games[App.selected].on-accent;
+    in-out property <bool> light;               // a light theme: deep accent colors with white on them
+    in-out property <float> natural: 1.275;     // the font's own line height, for exact text heights
+    out property <color> accent: App.library-empty ? #8dbdec : light ? App.games[App.selected].accent-deep : App.games[App.selected].accent;
+    out property <color> on-accent: App.library-empty ? #0b0d10 : light ? #fff : App.games[App.selected].on-accent;
+}
+
+// Put one inside anything that can be pressed: keyboard and controller then find it.
+export component Spot inherits Rectangle {
+    in property <string> name;           // empty: the launcher makes one up
+    in property <int> layer;             // 0 library, 1 open game, 2 pop-up, 3 on-screen keyboard
+    in property <bool> live: true;       // can be reached now
+    in property <length> round: Look.corner;
+    in property <color> ink: Look.ink;
+    property <string> made-up;
+    out property <string> id: name != "" ? name : made-up;
+    out property <bool> on: id != "" && App.focus == id;
+    callback pushed;
+    property <int> ask: App.ask;
+    property <int> push: App.push;
+    changed ask => { if live { App.spot(id, layer, self.absolute-position.x, self.absolute-position.y, self.width, self.height); } }
+    changed push => { if on && live { pushed(); } }
+    init => { if name == "" { made-up = App.new-id(); } }
+    Rectangle {
+        visible: on && App.by-keys;
+        x: -5px; y: -5px; width: parent.width + 10px; height: parent.height + 10px;
+        border-width: 2px; border-color: ink; border-radius: Math.min(round + 5px, self.height / 2);
+    }
+}
+
+export component Star inherits Path {
+    in property <bool> full;
+    in property <color> ink;
+    width: 12px; height: 12px; viewbox-width: 24; viewbox-height: 24;
+    fill: full ? ink : transparent; stroke: ink; stroke-width: 1.3px; stroke-line-join: round;
+    commands: "M12 1.5 L15.1 8.8 L23 9.5 L17 14.7 L18.8 22.5 L12 18.3 L5.2 22.5 L7 14.7 L1 9.5 L8.9 8.8 Z";
 }
 
 export component Btn {
     in property <string> text;
+    in property <string> name;
+    in property <int> layer;
+    in property <bool> live: true;
     in property <bool> main;
+    in property <bool> play;            // the big one on a game's page
+    in property <bool> stretch;
+    in property <bool> deep: Look.light; // which accent: deep on light, bright on dark
+    in property <bool> dark;            // on a dark page, whatever the theme's colors are
     in property <bool> on;
     in property <bool> enabled: true;
+    in property <int> star;             // 0 none, 1 outline, 2 full
     in property <int> badge;
+    in property <color> fill: dark ? #ffffff24 : Look.fill;
+    in property <color> fill-over: dark ? #ffffff3d : Look.fill-over;
     callback clicked;
     out property <length> mid-x: self.absolute-position.x + self.width / 2;
     out property <length> mid-y: self.absolute-position.y + self.height / 2;
-    height: App.full ? 54px : 40px;
-    min-width: label.preferred-width + (App.full ? 48px : 32px) + (badge > 0 ? 24px : 0px);
-    max-width: self.min-width;
+    out property <bool> hot: touch.has-hover;
+    property <color> accent: deep ? Look.accent : App.library-empty ? #8dbdec : App.games[App.selected].accent;
+    property <color> ink: dark ? #fff : Look.ink;
+    property <length> need: label.preferred-width + (App.full ? 48px : 32px) + (badge > 0 ? 24px : 0px) + (star > 0 ? (App.full ? 20px : 16px) : 0px);
+    height: play ? (App.full ? 64px : 52px) : App.full ? 54px : 40px;
+    min-width: play ? Math.max(need, App.full ? 190px : 150px) : need;
+    max-width: stretch ? 10000px : self.min-width;
     opacity: enabled ? 1 : 0.45;
     Rectangle {
         border-radius: Look.corner;
-        background: on ? Look.ink : main ? (touch.has-hover && enabled ? Look.accent.brighter(8%) : Look.accent) : touch.has-hover ? Look.fill-over : Look.fill;
-        animate background { duration: 150ms; }
+        background: on ? ink : main ? (touch.has-hover && enabled ? accent.brighter(8%) : accent) : touch.has-hover && enabled ? fill-over : fill;
+        animate background { duration: Move.f(150ms); }
         transform-scale: touch.pressed && enabled ? 0.97 : 1;
-        animate transform-scale { duration: 150ms; }
+        animate transform-scale { duration: Move.t(150ms); }
+        if star > 0: Star { x: App.full ? 24px : 16px; width: App.full ? 15px : 12px; height: self.width; full: star == 2; ink: on ? Look.back : root.ink; }
         label := Text {
-            x: badge > 0 ? 16px : (parent.width - self.width) / 2;
-            text: root.text; font-size: App.full ? 19px : 15px; font-weight: main ? 700 : 500;
-            color: on ? Look.back : main ? Look.on-accent : Look.ink;
+            x: badge > 0 ? 16px : (parent.width - self.width) / 2 + (star > 0 ? (App.full ? 10px : 8px) : 0px);
+            text: root.text; font-size: play ? (App.full ? 23px : 18px) : App.full ? 19px : 15px; font-weight: main ? 700 : 500;
+            color: on ? (dark ? #0c1013 : Look.back) : main ? (deep ? Look.on-accent : #0b0d10) : ink;
         }
         if badge > 0: Rectangle {
             x: parent.width - 32px; width: 20px; height: 20px; border-radius: 10px; background: Look.accent;
@@ -45,7 +93,21 @@ export component Btn {
         }
     }
     touch := TouchArea { enabled: root.enabled; mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    Spot { name: root.name; layer: root.layer; live: root.live && root.enabled; ink: dark ? #fff : Look.ink; pushed => { root.clicked(); } }
 }
+// the round X
+export component Shut {
+    in property <int> layer: 2;
+    in property <string> name: "shut";
+    in property <bool> live: true;
+    callback clicked;
+    width: 40px; height: 40px;
+    Rectangle { border-radius: 20px; background: touch.has-hover ? #000 : #000a; }
+    Path { width: 15px; height: 15px; stroke: #fff; stroke-width: 1.6px; commands: "M 0 0 L 15 15 M 15 0 L 0 15"; }
+    touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    Spot { name: root.name; layer: root.layer; live: root.live; round: 20px; pushed => { root.clicked(); } }
+}
+component PopBtn inherits Btn { layer: 2; live: App.popup-on; }
 
 component Act inherits Btn {
     in property <string> does;
@@ -53,6 +115,10 @@ component Act inherits Btn {
 }
 
 export component Bar {
+    in property <bool> live: true;
+    in property <color> fill: Look.fill;
+    in property <color> fill-over: Look.fill-over;
+    in property <bool> up: true;         // which way the sort list opens
     preferred-width: row.preferred-width;
     height: 40px;
     property <bool> choosing;
@@ -62,29 +128,31 @@ export component Bar {
     row := HorizontalLayout {
         spacing: 8px;
         Rectangle {
-            width: 210px; height: 40px; border-radius: Look.corner; background: Look.fill; clip: true;
+            width: 210px; height: 40px; border-radius: Look.corner; background: root.fill; clip: true;
             words := Text {
                 x: Math.min(14px, 210px - 14px - self.width); text: App.query == "" ? "Search" : App.query; color: App.query == "" ? Look.quiet : Look.ink;
             }
             if App.query != "": Rectangle { x: words.x + words.width + 2px; width: 1.5px; height: 18px; background: Look.ink; }
         }
         sort := Rectangle {
-            width: 124px; height: 40px; border-radius: Look.corner; background: pick.has-hover ? Look.fill-over : Look.fill;
-            animate background { duration: 150ms; }
+            width: 124px; height: 40px; border-radius: Look.corner; background: pick.has-hover ? root.fill-over : root.fill;
+            animate background { duration: Move.f(150ms); }
             Text { x: 14px; text: sorts[App.sort]; color: Look.ink; }
-            Path { x: parent.width - 21px; width: 9px; height: 5px; stroke: Look.ink; stroke-width: 1.8px; commands: "M 0 0 L 4.5 5 L 9 0"; }
+            Path { x: parent.width - 13px; width: 9px; height: 5px; stroke: Look.ink; stroke-width: 1.8px; commands: "M 0 0 L 4.5 5 L 9 0"; }
             pick := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { choosing = !choosing; } }
+            // with keys: the next one, without opening the list
+            Spot { name: "sort"; live: root.live; pushed => { App.sort-by(Math.mod(App.sort + 1, 3)); } }
         }
-        Act { text: "Favorites"; does: "favorites"; on: App.show == 1; }
-        Act { text: "Hidden"; does: "hidden"; on: App.show == 2; }
-        Act { text: "Add games"; does: "add"; badge: App.new-games; }
-        Act { text: "Settings"; does: "settings"; }
-        Act { text: "Full screen"; does: "full"; }
+        Act { live: root.live; fill: root.fill; fill-over: root.fill-over; text: "Favorites"; does: "favorites"; on: App.show == 1; }
+        Act { live: root.live; fill: root.fill; fill-over: root.fill-over; text: "Hidden"; does: "hidden"; on: App.show == 2; }
+        Act { live: root.live; fill: root.fill; fill-over: root.fill-over; text: "Add games"; does: "add"; badge: App.new-games; }
+        Act { live: root.live; fill: root.fill; fill-over: root.fill-over; text: "Settings"; does: "settings"; }
+        Act { live: root.live; fill: root.fill; fill-over: root.fill-over; text: "Full screen"; does: "full"; }
     }
     list := Rectangle {
-        x: sort.x; width: 150px; height: 128px; y: choosing ? -140px : -128px;
+        x: sort.x; width: 150px; height: 128px; y: up ? (choosing ? -140px : -128px) : choosing ? 52px : 40px;
         opacity: choosing ? 1 : 0; visible: self.opacity > 0;
-        animate y, opacity { duration: 200ms; easing: Move.ease; }
+        animate y, opacity { duration: Move.t(200ms); easing: Move.ease; }
         border-radius: Look.corner + 4px; background: Look.card;
         drop-shadow-blur: 30px; drop-shadow-offset-y: 10px; drop-shadow-color: #0009;
         for name[i] in sorts: Rectangle {
@@ -101,7 +169,7 @@ export component Notice inherits Rectangle {
     border-radius: Look.corner + 4px; background: Look.card;
     drop-shadow-blur: 30px; drop-shadow-offset-y: 10px; drop-shadow-color: #0009;
     opacity: App.notice-on ? 1 : 0; visible: self.opacity > 0;
-    animate opacity { duration: 300ms; easing: Move.ease; }
+    animate opacity { duration: Move.f(300ms); easing: Move.ease; }
     words := Text { text: App.notice; color: Look.ink; }
 }
 
@@ -110,7 +178,7 @@ component Rise inherits Rectangle {
     in property <int> index;
     property <float> up;
     init => { up = 1; }
-    animate up { duration: 450ms; delay: 250ms + Math.min(index, 8) * 120ms; easing: Move.ease; }
+    animate up { duration: Move.t(450ms); delay: Move.t(250ms + Math.min(index, 8) * 120ms); easing: Move.ease; }
     opacity: up;
     Rectangle { y: (1 - up) * 60px; @children }
 }
@@ -135,12 +203,13 @@ component FindRow inherits Rise {
                     text: out ? "Put back" : over.has-hover || leave.has-hover ? "Leave out" : find.ready ? "Ready" : "Not sure";
                     color: Look.ink; font-weight: leave.has-hover ? 700 : 500; horizontal-stretch: 0;
                     leave := TouchArea { x: -12px; y: -10px; width: parent.width + 24px; height: parent.height + 20px; mouse-cursor: MouseCursor.pointer; clicked => { App.pick(root.index, -2); } }
+                    Spot { layer: 2; live: App.popup-on; pushed => { App.pick(root.index, -2); } }
                 }
             }
             Text { text: out ? "Left out, and not offered again" : find.note; color: Look.quiet; font-size: App.full ? 17px : 13.5px; overflow: elide; }
             if find.answers.length > 0 && !out: FlexboxLayout {
                 padding-top: 10px; spacing: 8px;
-                for name[k] in find.answers: Btn { text: name; on: find.answer == k; clicked => { App.pick(root.index, k); } }
+                for name[k] in find.answers: PopBtn { text: name; on: find.answer == k; clicked => { App.pick(root.index, k); } }
             }
         }
     }
@@ -162,14 +231,14 @@ component AddFoot inherits VerticalLayout {
             Text { text: "Game folders"; color: Look.quiet; font-size: App.full ? 17px : 13.5px; }
             FlexboxLayout {
                 spacing: 8px;
-                for name[i] in App.folders: Btn { text: name + "   ×"; clicked => { App.folder(i); } }
-                for name[i] in App.likely: Btn { text: "+   " + name; clicked => { App.folder(App.folders.length + i); } }
-                Btn { text: "Choose a folder"; clicked => { App.action("folder", self.mid-x, self.mid-y); } }
+                for name[i] in App.folders: PopBtn { text: name + "   ×"; clicked => { App.folder(i); } }
+                for name[i] in App.likely: PopBtn { text: "+   " + name; clicked => { App.folder(App.folders.length + i); } }
+                PopBtn { text: "Choose a folder"; clicked => { App.action("folder", self.mid-x, self.mid-y); } }
             }
         }
         VerticalLayout {
             alignment: end; horizontal-stretch: 0; min-width: App.finds.length > 0 ? (App.full ? 230px : 170px) : 0px;
-            if App.finds.length > 0: HorizontalLayout { alignment: end; Btn { main: true; text: App.add-button; enabled: App.add-ready; clicked => { App.action("add-all", 0px, 0px); } } }
+            if App.finds.length > 0: HorizontalLayout { alignment: end; PopBtn { main: true; text: App.add-button; enabled: App.add-ready; clicked => { App.action("add-all", 0px, 0px); } } }
         }
     }
 }
@@ -178,6 +247,14 @@ export component Field inherits Rectangle {
     in property <string> text;
     in property <string> hint;
     callback accepted(string);
+    property <bool> typing: words.has-focus;
+    changed typing => { App.typing = typing; }
+    property <string> typed: App.typed;
+    changed typed => { if App.field == spot.id { words.text = typed; } }
+    property <int> done: App.typed-done;
+    changed done => { if App.field == spot.id { root.accepted(words.text); } }
+    property <bool> here: spot.on;
+    changed here => { if !here && words.has-focus { words.clear-focus(); } }
     height: App.full ? 54px : 40px; horizontal-stretch: 1; min-width: 160px;
     border-radius: Look.corner; background: Look.fill;
     clip: true;
@@ -188,8 +265,13 @@ export component Field inherits Rectangle {
         x: 14px; width: parent.width - 28px; vertical-alignment: center;
         color: Look.ink; font-size: App.full ? 19px : 15px; selection-background-color: Look.accent; selection-foreground-color: Look.on-accent;
         accepted => { root.accepted(self.text); }
-        key-pressed(e) => { if e.text == Key.Escape { App.action("close", 0px, 0px); return EventResult.accept; } return EventResult.reject; }
+        key-pressed(e) => {
+            if e.text == Key.Escape { self.clear-focus(); return EventResult.accept; }
+            if e.text == Key.UpArrow || e.text == Key.DownArrow || e.text == Key.Tab { self.clear-focus(); return App.key(e.text, e.repeat) ? EventResult.accept : EventResult.reject; }
+            return EventResult.reject;
+        }
     }
+    spot := Spot { layer: 2; live: App.popup-on; pushed => { App.write(words.text); if !App.keys-on { words.focus(); } } }
     public function value() -> string { return words.text; }
 }
 
@@ -204,12 +286,13 @@ component PicCell inherits Rectangle {
         Image {
             x: whole ? 8px : 0px; y: self.x; width: parent.width - 2 * self.x; height: parent.height - 2 * self.y;
             source: pic.picture; image-fit: whole ? contain : cover;
-            opacity: self.source.width > 0 ? 1 : 0; animate opacity { duration: 250ms; easing: Move.ease; }
+            opacity: self.source.width > 0 ? 1 : 0; animate opacity { duration: Move.f(250ms); easing: Move.ease; }
         }
     }
     Text { y: 167px; x: 0px; width: 100%; text: pic.label; color: Look.ink; overflow: elide; }
     Text { y: 188px; x: 0px; text: pic.gone ? "Not available" : pic.size; color: Look.quiet; font-size: 12.5px; }
     touch := TouchArea { enabled: !pic.gone; mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    Spot { layer: 2; live: App.popup-on && !pic.gone; round: 10px; height: 158px; y: 0px; pushed => { root.clicked(); } }
 }
 
 component EditGame inherits VerticalLayout {
@@ -221,7 +304,7 @@ component EditGame inherits VerticalLayout {
     Rectangle { height: 22px; }
     HorizontalLayout {
         alignment: start; spacing: 8px;
-        for name[i] in ["Background", "Cover", "Logo"]: Btn { text: name; on: App.edit-tab == i; clicked => { App.edit-tab-to(i); } }
+        for name[i] in ["Background", "Cover", "Logo"]: PopBtn { text: name; on: App.edit-tab == i; clicked => { App.edit-tab-to(i); } }
     }
     Rectangle { height: 20px; }
     Rectangle {
@@ -235,13 +318,14 @@ component EditGame inherits VerticalLayout {
             property <int> i: App.pics.length;
             x: Math.mod(i, cols) * (cell + 16px); y: Math.floor(i / cols) * 224px; width: cell; height: 158px;
             border-radius: 10px; border-width: 1.5px; border-color: Look.line; background: own.has-hover ? Look.fill : transparent;
-            animate background { duration: 150ms; }
+            animate background { duration: Move.f(150ms); }
             VerticalLayout {
                 alignment: center;
                 Text { text: "Choose your own"; color: Look.ink; horizontal-alignment: center; }
                 Text { text: "or drop a picture here"; color: Look.quiet; font-size: 13.5px; horizontal-alignment: center; }
             }
             own := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.action("own-picture", 0px, 0px); } }
+            Spot { layer: 2; live: App.popup-on; round: 10px; pushed => { App.action("own-picture", 0px, 0px); } }
         }
     }
 }
@@ -252,11 +336,28 @@ component EditFoot inherits VerticalLayout {
         Text { text: App.steam-open ? "Which game is this on Steam?" : App.steam-page; color: Look.quiet; vertical-alignment: center; }
         if App.steam-open: find := Field { text: App.steam-words; hint: "Name on Steam"; accepted(t) => { App.find-on-steam(t); } }
         if !App.steam-open: Rectangle { horizontal-stretch: 1; }
-        if !App.steam-open: Btn { text: "Wrong game?"; clicked => { App.find-on-steam(""); } }
+        if !App.steam-open: PopBtn { text: "Wrong game?"; clicked => { App.find-on-steam(""); } }
     }
     if App.steam-open && App.steam-matches.length > 0: FlexboxLayout {
         spacing: 8px;
-        for name[i] in App.steam-matches: Btn { text: name; clicked => { App.choose-steam(i); } }
+        for name[i] in App.steam-matches: PopBtn { text: name; clicked => { App.choose-steam(i); } }
+    }
+}
+
+component Options inherits VerticalLayout {
+    Text { text: "Settings"; font-size: App.full ? 32px : 26px; font-weight: 700; letter-spacing: -0.26px; color: Look.ink; }
+    Rectangle { height: 22px; }
+    for line[i] in App.settings: VerticalLayout {
+        Rectangle { height: 1px; background: Look.line; }
+        HorizontalLayout {
+            padding-top: 15px; padding-bottom: 15px; spacing: 20px;
+            VerticalLayout {
+                horizontal-stretch: 1; alignment: center;
+                Text { text: line.label; color: Look.ink; font-weight: 700; }
+                if line.note != "": Text { text: line.note; color: Look.quiet; font-size: App.full ? 17px : 13.5px; wrap: word-wrap; }
+            }
+            HorizontalLayout { spacing: 8px; for o[k] in line.options: PopBtn { text: o; on: line.value == k; clicked => { App.set-to(i, k); } } }
+        }
     }
 }
 
@@ -264,10 +365,17 @@ component EditFoot inherits VerticalLayout {
 export component Popups inherits Rectangle {
     property <bool> on: App.popup-on;
     property <float> t: on ? 1 : 0;
-    animate t { duration: on ? (App.full ? 600ms : 550ms) : 300ms; easing: on && !App.full ? Move.spring : Move.ease; }
+    animate t { duration: Move.t(on ? (App.full ? 600ms : 550ms) : 300ms); easing: on && !App.full ? Move.spring : Move.ease; }
     property <float> shade: on ? 1 : 0;
-    animate shade { duration: 300ms; easing: Move.ease; }
+    animate shade { duration: Move.f(300ms); easing: Move.ease; }
     visible: shade > 0;
+    // keep what has the focus in view
+    property <int> reveal: App.reveal;
+    changed reveal => {
+        flick.content-y = Math.clamp(App.reveal-y - 24px < flick.absolute-position.y ? flick.content-y + flick.absolute-position.y - App.reveal-y + 24px
+            : App.reveal-y + App.reveal-h + 24px > flick.absolute-position.y + flick.height ? flick.content-y - (App.reveal-y + App.reveal-h + 24px - flick.absolute-position.y - flick.height)
+            : flick.content-y, Math.min(0px, flick.height - flick.content-height), 0px);
+    }
     Rectangle { background: #000; opacity: shade * 0.6; }
     TouchArea { enabled: on; clicked => { App.action("close", 0px, 0px); } scroll-event(e) => { return EventResult.accept; } }
     panel := Rectangle {
@@ -284,7 +392,8 @@ export component Popups inherits Rectangle {
         background: Look.card;
         drop-shadow-blur: 120px; drop-shadow-offset-y: 40px; drop-shadow-color: #000a;
         TouchArea {}
-        Flickable {
+        flick := Flickable {
+            animate content-y { duration: App.by-keys ? Move.t(250ms) : 0ms; easing: Move.ease; }
             y: 0px; height: parent.height - foot.height;
             mouse-drag-pan-enabled: false;
             content-height: inside.preferred-height;
@@ -293,6 +402,7 @@ export component Popups inherits Rectangle {
                 padding-left: panel.pad-x; padding-right: panel.pad-x; padding-top: panel.pad-y; padding-bottom: panel.foot-on ? 0px : panel.pad-y;
                 if App.popup == "add" && shade > 0: AddGames {}
                 if App.popup == "edit" && shade > 0: EditGame { room: panel.width - 2 * panel.pad-x; }
+                if App.popup == "settings" && shade > 0: Options {}
             }
         }
         foot := VerticalLayout {
@@ -301,12 +411,7 @@ export component Popups inherits Rectangle {
             if App.popup == "add" && shade > 0: AddFoot {}
             if App.popup == "edit" && shade > 0: EditFoot {}
         }
-        Rectangle {
-            x: parent.width - 56px; y: 16px; width: 40px; height: 40px; border-radius: 20px;
-            background: shut.has-hover ? #000 : #000a;
-            Path { width: 13px; height: 13px; stroke: #fff; stroke-width: 1.8px; commands: "M 0 0 L 13 13 M 13 0 L 0 13"; }
-            shut := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.action("close", 0px, 0px); } }
-        }
+        Shut { x: parent.width - 56px; y: 16px; live: App.popup-on; clicked => { App.action("close", 0px, 0px); } }
     }
 }
 
@@ -316,4 +421,77 @@ export component Empty inherits VerticalLayout {
     Text { text: "No games yet"; color: Look.ink; font-size: 34px; font-weight: 700; horizontal-alignment: center; }
     Text { text: "Choose the folders you keep games in, or drop a game here."; color: Look.quiet; font-size: 17px; horizontal-alignment: center; }
     HorizontalLayout { alignment: center; Act { text: "Add games"; does: "add"; } }
+}
+
+// what a search without results shows
+export component Nothing inherits Text { visible: App.count == 0 && !App.library-empty; text: "No games here."; color: Look.quiet; }
+
+// ---- full screen: what the buttons do, and typing without a keyboard
+
+export component Hint inherits HorizontalLayout {
+    in property <string> button;         // "a", "b", "x", "y", "menu" or "view"
+    in property <string> text;
+    in property <string> does;
+    spacing: 8px;
+    Rectangle {
+        width: 28px; height: 28px; border-radius: 14px; background: Look.ink;
+        property <bool> shape: App.buttons == 1 || button == "menu" || button == "view";
+        if !shape: Text { text: button.to-uppercase(); color: Look.back; font-size: 14px; font-weight: 700; }
+        if shape: Path {
+            width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12; stroke: Look.back; stroke-width: 2px;
+            commands: button == "menu" ? "M 0 2 H 12 M 0 6 H 12 M 0 10 H 12" : button == "view" ? "M 1 1 H 8 V 8 H 1 Z M 11 4 V 11 H 4" : button == "a" ? "M 1 1 L 11 11 M 11 1 L 1 11" : button == "b" ? "M 6 1 A 5 5 0 1 1 5.99 1 Z" : button == "x" ? "M 1 1 H 11 V 11 H 1 Z" : "M 6 1 L 11.5 10.5 H 0.5 Z";
+        }
+        if does != "": TouchArea { width: parent.width + 8px + label.width; x: 0px; mouse-cursor: MouseCursor.pointer; clicked => { App.action(does, self.absolute-position.x, self.absolute-position.y); } }
+    }
+    label := Text { text: root.text; color: Look.ink; font-size: 17px; font-weight: 500; vertical-alignment: center; height: 25px; }
+}
+export component Hints inherits HorizontalLayout {
+    height: 28px; spacing: 22px;
+    Hint { button: "a"; text: "Open"; does: "enter"; }
+    Hint { button: "b"; text: "Back"; does: "back"; }
+    Hint { button: "x"; text: "Favorite"; does: "favorite"; }
+    Hint { button: "view"; text: "Search"; does: "search"; }
+    Hint { button: "y"; text: "Leave full screen"; does: "full"; }
+    Hint { button: "menu"; text: "Settings"; does: "settings"; }
+}
+
+component Letter inherits Btn { layer: 3; live: App.keys-on; in property <string> type: root.text; clicked => { App.type-key(type); } }
+export component Typing inherits Rectangle {
+    property <float> t: App.keys-on ? 1 : 0;
+    animate t { duration: Move.t(300ms); easing: Move.ease; }
+    width: inside.preferred-width; height: inside.preferred-height;
+    visible: t > 0; opacity: t;
+    Rectangle {
+        y: (t - 1) * 40px; border-radius: Look.card-corner; background: Look.card;
+        drop-shadow-blur: 60px; drop-shadow-offset-y: 20px; drop-shadow-color: #000a;
+        TouchArea {}
+        inside := VerticalLayout {
+            padding: 24px; spacing: 10px;
+            HorizontalLayout {
+                height: 40px; spacing: 3px; alignment: start;
+                Text { text: App.typed == "" ? (App.keys-search ? "Search" : "Type here") : App.typed; color: App.typed == "" ? Look.quiet : Look.ink; font-size: 26px; font-weight: 600; vertical-alignment: center; }
+                if App.typed != "": Rectangle { width: 2px; y: 6px; height: 28px; background: Look.ink; }
+            }
+            for line in [["1","2","3","4","5","6","7","8","9","0"], ["q","w","e","r","t","y","u","i","o","p"], ["a","s","d","f","g","h","j","k","l","'"], ["z","x","c","v","b","n","m","-",":","."]]: HorizontalLayout {
+                spacing: 8px;
+                for ch in line: Letter { min-width: 64px; name: "key-" + ch; text: ch; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Letter { text: "Space"; type: " "; stretch: true; }
+                Letter { text: "Delete"; type: "back"; }
+                Letter { text: "Done"; type: "done"; main: true; }
+            }
+            if App.keys-search: HorizontalLayout {
+                spacing: 8px; padding-top: 6px;
+                for name[i] in ["Last played", "Name", "Playtime"]: Btn { layer: 3; live: App.keys-on; text: name; on: App.sort == i; clicked => { App.sort-by(i); } }
+            }
+            if App.keys-search: HorizontalLayout {
+                spacing: 8px; alignment: start;
+                Btn { layer: 3; live: App.keys-on; text: "Favorites"; on: App.show == 1; clicked => { App.action("favorites", 0px, 0px); } }
+                Btn { layer: 3; live: App.keys-on; text: "Hidden"; on: App.show == 2; clicked => { App.action("hidden", 0px, 0px); } }
+                Btn { layer: 3; live: App.keys-on; text: "Add games"; badge: App.new-games; clicked => { App.action("add", self.mid-x, self.mid-y); } }
+            }
+        }
+    }
 }

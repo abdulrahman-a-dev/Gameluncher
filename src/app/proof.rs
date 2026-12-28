@@ -46,24 +46,29 @@ pub type Step = (f64, &'static str, fn(&mut App));
 /// (seconds after the previous step, name of the part that starts here or "", what to do)
 const STEPS: &[Step] = &[
     (0.0, "starting", |_| {}),
-    (3.0, "grid: holding a direction", |a| { let n = a.now(); a.step(1); a.held.press(1, n) }),
+    (3.0, "grid: holding a direction", |a| { let n = a.now(); input::go_in(a, 1); a.held.press(1, n) }),
     (5.2, "", |a| a.held.clear()),
     (0.8, "search: typing fast", |a| a.search("s")),
     (0.12, "", |a| a.search("st")), (0.12, "", |a| a.search("ste")), (0.7, "", |a| a.search("st")), (0.1, "", |a| a.search("s")), (0.1, "", |a| a.search("")),
     (0.9, "", |a| a.search("e")), (0.15, "", |a| a.search("")), (0.7, "", |a| a.search("ro")), (0.7, "", |a| a.search("")),
     (0.9, "switching to full screen", |a| { a.look("glow", true).unwrap() }),
-    (2.0, "light border: slow steps", |a| a.step(1)),
-    (1.2, "", |a| a.step(1)), (1.2, "", |a| a.step(1)),
-    (1.2, "light border: holding a direction", |a| { let n = a.now(); a.step(1); a.held.press(1, n) }),
+    (2.0, "light border: slow steps", |a| input::go_in(a, 1)),
+    (1.2, "", |a| input::go_in(a, 1)), (1.2, "", |a| input::go_in(a, 1)),
+    (1.2, "light border: holding a direction", |a| { let n = a.now(); input::go_in(a, 1); a.held.press(1, n) }),
     (4.8, "", |a| a.held.clear()),
     (0.8, "switching theme", |a| { a.select(0); a.look("slices", true).unwrap() }),
-    (2.0, "slices: holding a direction", |a| { let n = a.now(); a.step(1); a.held.press(1, n) }),
+    (2.0, "slices: holding a direction", |a| { let n = a.now(); input::go_in(a, 1); a.held.press(1, n) }),
     (5.0, "", |a| a.held.clear()),
     (0.6, "", |a| a.select(3)), (0.8, "", |a| a.following = true),
-    (1.2, "slice widening and closing", |a| a.open_game(true)),
+    (1.5, "slice widening and closing", |a| a.open_game(true)),
     (0.95, "", |a| a.open_game(false)), (0.9, "", |a| a.open_game(true)), (0.95, "", |a| a.open_game(false)),
     (0.9, "trailer with sound", |a| { a.open_game(true); if a.muted { a.mute() } }),
     (9.0, "", |a| { a.mute(); a.open_game(false) }),
+    (1.0, "back to Glow", |a| { a.look("glow", true).unwrap() }), (2.0, "pop-up from the bottom", |a| a.open_game(true)), (1.0, "", |a| a.open_game(false)), (0.6, "", |a| a.open_game(true)), (1.0, "", |a| a.open_game(false)),
+    (1.0, "leaving full screen", |a| { a.look("glow", false).unwrap() }), (2.0, "side panel", |a| a.open_game(true)), (0.9, "", |a| a.open_game(false)), (0.8, "", |a| a.open_game(true)), (0.9, "", |a| a.open_game(false)),
+    (1.0, "Settings, Edit and Add", |a| a.action("settings", [960., 1000.])), (0.9, "", |a| a.close_popup()), (0.6, "", |a| a.action("edit", [1700., 600.])), (0.9, "", |a| a.close_popup()), (0.6, "", |a| a.action("add", [960., 1000.])), (0.9, "", |a| a.close_popup()),
+    (1.0, "names: holding a direction", |a| { a.look("names", false).unwrap(); a.select(0) }), (1.5, "", |a| { let n = a.now(); a.held.press(3, n) }), (5.0, "", |a| a.held.clear()),
+    (3.0, "names: hide, show and search", |a| a.peek(false)), (0.9, "", |a| a.peek(true)), (0.9, "", |a| a.search("s")), (0.3, "", |a| a.search("st")), (0.8, "", |a| a.search("")),
     (1.0, "end", |_| {}),
 ];
 
@@ -113,15 +118,64 @@ impl App {
 }
 
 /// 50 made-up games with the mockup's pictures: Steam id, name, hours, days since played.
-pub fn sample() -> Library {
+pub fn sample(n: usize) -> Library {
     const GAMES: [(u32, &str, u64, i64); 18] = [(3489700, "Stellar Blade", 31, 0), (1245620, "Elden Ring", 118, 1), (1621690, "Core Keeper", 46, 2), (764790, "The Messenger", 9, 4), (2322010, "God of War Ragnarök", 27, 7), (1671210, "Deltarune", 14, 8), (1657630, "Slime Rancher 2", 22, 14), (368340, "CrossCode", 38, 21), (108600, "Project Zomboid", 64, 30), (2420110, "Horizon Forbidden West", 17, 31), (606160, "Routine", 5, 60), (1227690, "Severed Steel", 7, 61), (1478500, "Big Walk", 3, 90), (1086940, "Baldur's Gate 3", 1, 370), (413150, "Stardew Valley", 80, 371), (2161700, "Persona 3 Reload", 12, 372), (1623730, "Palworld", 6, 373), (234140, "Mad Max", 2, 374)];
-    let games = (0..50).map(|i| {
+    let games = (0..n).map(|i| {
         let (id, name, h, days) = GAMES[i % 18];
         library::Game { id: i as u32 + 1, steam: Some(id), name: if i < 18 { name.into() } else { format!("{name} {}", i / 18 + 1) }, seconds: h * 3600, played: data::now() - days * 86400 - (i / 18) as i64 * 400 * 86400, ..Default::default() }
     }).collect();
     let mut l = Library::default();
     l.games = games;
     l
+}
+
+/// `gameluncher --sample --drive`: a window outside the screen that does what it reads, for checking looks without disturbing anyone.
+/// One order per line: wait MS, key NAME, down NAME, up NAME, pad a, mouse X Y, click X Y, wheel X Y D, look THEME full|normal, edge N, size W H, shot FILE, film NAME MS MS ..., quit
+pub fn drive() {
+    use slint::{LogicalPosition, platform::{Key, PointerEventButton, WindowEvent as E}};
+    std::thread::spawn(|| for line in std::io::stdin().lines().map_while(Result::ok) {
+        let w: Vec<String> = line.split_whitespace().map(String::from).collect();
+        let Some(what) = w.first().cloned() else { continue };
+        if what == "wait" { std::thread::sleep(std::time::Duration::from_millis(w[1].parse().unwrap_or(0))); continue }
+        // film NAME MS MS ...: pictures at these times after the order before, written when the last one is taken
+        if what == "film" {
+            let (from, (tx, rx)) = (Instant::now(), std::sync::mpsc::channel());
+            for t in &w[2..] {
+                std::thread::sleep(std::time::Duration::from_millis(t.parse().unwrap_or(0)).saturating_sub(from.elapsed()));
+                let tx = tx.clone();
+                let _ = slint::invoke_from_event_loop(move || { let at = from.elapsed().as_millis(); if let Some(Ok(p)) = app(|a| a.inst.clone_strong()).map(|i| i.window().take_snapshot()) { let _ = tx.send((at, p)); } });
+            }
+            for t in &w[2..] { if let Ok((at, p)) = rx.recv_timeout(std::time::Duration::from_secs(5)) { println!("film {} {t} at {at}", w[1]); image::RgbaImage::from_raw(p.width(), p.height(), p.as_bytes().to_vec()).unwrap().save(format!("{}-{t}.png", w[1])).unwrap() } }
+            continue
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(win) = app(|a| a.inst.clone_strong()) else { return };
+            let n = |i: usize| w.get(i).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.);
+            let text = || -> slint::SharedString { match w[1].as_str() { "Left" => Key::LeftArrow.into(), "Right" => Key::RightArrow.into(), "Up" => Key::UpArrow.into(), "Down" => Key::DownArrow.into(), "Enter" => Key::Return.into(), "Esc" => Key::Escape.into(), "Tab" => Key::Tab.into(), "Back" => Key::Backspace.into(), "F11" => Key::F11.into(), t => t.into() } };
+            let at = LogicalPosition::new(n(1), n(2));
+            let send = |e| win.window().dispatch_event(e);
+            let mouse = || { let k = win.window().scale_factor(); app(|a| a.mouse_at((at.x * k) as f64, (at.y * k) as f64)); send(E::PointerMoved { position: at }) };
+            match what.as_str() {
+                "key" => { send(E::KeyPressed { text: text() }); send(E::KeyReleased { text: text() }) }
+                "down" => send(E::KeyPressed { text: text() }), "up" => send(E::KeyReleased { text: text() }),
+                "pad" => { let b = match w[1].as_str() { "a" => input::Pad::A, "b" => input::Pad::B, "x" => input::Pad::X, "y" => input::Pad::Y, "menu" => input::Pad::Menu, "view" => input::Pad::View, d => input::Pad::Dir(["left", "right", "up", "down"].iter().position(|x| *x == d).unwrap_or(0) as i8) }; app(|a| a.awake = true); input::pressed(b, true, false); input::pressed(b, false, false) }
+                "mouse" => mouse(),
+                "click" => { mouse(); send(E::PointerPressed { position: at, button: PointerEventButton::Left }); send(E::PointerReleased { position: at, button: PointerEventButton::Left }) }
+                "wheel" => send(E::PointerScrolled { position: at, delta_x: 0., delta_y: n(3) }),
+                "look" => { app(|a| a.look(&w[1], w[2] == "full").unwrap()); }
+                "edge" => { app(|a| a.set_to(2, n(1) as usize)); }
+                "size" => win.window().set_size(slint::LogicalSize::new(n(1), n(2))),
+                "shot" => match win.window().take_snapshot() { Ok(p) => { image::RgbaImage::from_raw(p.width(), p.height(), p.as_bytes().to_vec()).unwrap().save(&w[1]).unwrap() } Err(e) => println!("no picture: {e}") },
+                "state" => { app(|a| println!("theme {} full {} open {} peek {} game {} focus {:?} layer {} count {} camera {:.0} page {:.0}", a.theme, a.full, a.open, a.peek, a.lib.games[a.sel].name, a.focus, a.layer(), a.count, a.camera.pos, a.page.pos)); }
+                "quit" => std::process::exit(0),
+                x => println!("what is {x}?"),
+            }
+            app(|a| a.inst.window().request_redraw());
+            let _ = tx.send(());
+        });
+        let _ = rx.recv_timeout(std::time::Duration::from_secs(5));
+    });
 }
 
 /// The parts asked for on the command line.

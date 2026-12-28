@@ -26,10 +26,14 @@ pub struct Settings {
     pub full: bool,
     pub selected: String,
     pub sort: crate::library::Sort,
+    /// 0 Light, 1 Spill, 2 Combined
+    pub edge: u8,
+    /// a sheet of light crosses the selected cover
+    pub shine: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new(), sort: Default::default() }
+        Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new(), sort: Default::default(), edge: 0, shine: false }
     }
 }
 /// Where the window was, in physical pixels, when it was neither maximized nor full screen.

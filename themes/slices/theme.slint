@@ -1,25 +1,9 @@
 import "fonts/archivo.ttf";
 import "fonts/archivo-condensed.ttf";
-import { App, Move, Game, Place, Keys, Hint } from "@launcher/app.slint";
-import { Look, Notice, Popups, Empty } from "@launcher/parts.slint";
+import { App, Move, Game, Place, Keys } from "@launcher/app.slint";
+import { Look, Notice, Popups, Empty, Nothing, Hints, Typing, Star } from "@launcher/parts.slint";
+import { GamePage } from "@launcher/page.slint";
 export { App }
-
-component Button {
-    in property <string> text;
-    in property <bool> main;
-    in property <brush> fill: #ffffff24;
-    in property <color> ink: #ffffff;
-    callback clicked;
-    height: main ? 64px : 54px;
-    min-width: label.preferred-width + (main ? 144px : 48px);
-    Rectangle {
-        border-radius: 3px;
-        background: fill;
-        transform-scale: touch.pressed ? 0.97 : 1;
-        label := Text { text: root.text; color: ink; font-size: main ? 23px : 19px; font-weight: main ? 700 : 500; }
-    }
-    touch := TouchArea { clicked => { root.clicked(); } }
-}
 
 export component Theme inherits Window {
     title: "Gameluncher";
@@ -30,25 +14,19 @@ export component Theme inherits Window {
     default-font-weight: 500;
 
     // read by the launcher to work out where every slice is
-    out property <length> slice-min: 58px;
-    out property <length> slice-gap: 4px;
-    out property <length> slice-open: root.height * 0.667;
-    out property <duration> slice-time: App.fast ? 320ms : 550ms;
+    out property <length> list-min: 58px;
+    out property <length> list-gap: 4px;
+    out property <length> list-open: root.height * 0.667;
+    out property <duration> list-time: 550ms;
+    out property <duration> list-fast: 320ms;
 
     // opening: 0 = the list, 1 = the page. Only the left and right edges move
     out property <float> opening: App.open ? 1 : 0;
-    animate opening { duration: App.open ? 760ms : 560ms; easing: App.open ? Move.widen : cubic-bezier(0.85, 0, 0.3, 1); }
+    animate opening { duration: Move.t(App.open ? 760ms : 560ms); easing: App.open ? Move.widen : cubic-bezier(0.85, 0, 0.3, 1); }
     property <length> left: App.slices[App.selected].x - App.camera;
     property <length> right: left + App.slices[App.selected].w;
     property <length> edge-left: left * (1 - opening);
     property <length> edge-right: right + (root.width - right) * opening;
-    property <float> logo-in: Math.clamp((opening - 0.6) / 0.4, 0, 1);
-    property <float> controls-in: Math.clamp((opening - 0.7) / 0.3, 0, 1);
-
-    public pure function place(slot: int) -> Place {
-        return { x: 0px, y: 0px, w: 0px, h: 0px };
-    }
-    public pure function extent() -> Place { return { x: 0px, y: 0px, w: 0px, h: 0px }; }
 
     for game[i] in App.games: Rectangle {
         property <bool> on: App.selected == i;
@@ -56,14 +34,19 @@ export component Theme inherits Window {
         width: App.slices[i].w;
         height: 100%;
         clip: true;
-        visible: self.x < root.width && self.x + self.width > 0;
+        // search: the ones that leave fade and shrink where they stood, the ones that return grow back
+        opacity: game.shown ? 1 : 0;
+        animate opacity { duration: Move.f(game.shown ? 380ms : 240ms); delay: game.shown ? Move.t(90ms) : 0ms; easing: game.shown ? Move.ease : ease-in; }
+        transform-scale: game.shown ? 1 : 0.86;
+        animate transform-scale { duration: Move.t(game.shown ? 380ms : 240ms); delay: game.shown ? Move.t(90ms) : 0ms; easing: game.shown ? Move.ease : ease-in; }
+        visible: self.opacity > 0 && self.x < root.width && self.x + self.width > 0;
         Image {
             source: game.tall; height: 100%; width: self.height * 2 / 3; x: (parent.width - self.width) / 2;
         }
         Rectangle {
             background: #000;
             opacity: on ? 0 : touch.has-hover ? 0.25 : 0.5;
-            animate opacity { duration: App.fast ? 100ms : 400ms; easing: Move.css; }
+            animate opacity { duration: Move.f(App.fast ? 100ms : 400ms); easing: Move.css; }
         }
         Text {
             x: (parent.width - self.width) / 2;
@@ -72,14 +55,21 @@ export component Theme inherits Window {
             font-family: "Archivo Condensed"; font-size: 26px; font-weight: 700;
             transform-rotation: -90deg;
             opacity: on ? 0 : 1;
-            animate opacity { duration: 200ms; easing: Move.css; }
+            animate opacity { duration: Move.f(200ms); easing: Move.css; }
+        }
+        if game.favorite: Star {
+            x: (parent.width - self.width) / 2; y: parent.height - 66px; full: true; ink: #eef0f3; opacity: on ? 0 : 1;
+            animate opacity { duration: Move.f(200ms); easing: Move.css; }
         }
         Rectangle {
-            y: parent.height - self.height; x: 0px;
+            x: 0px;
+            // above the button hints when the slice stands over them
+            y: parent.height - self.height - (parent.x + self.width > root.width - hints.width ? hints.height : 0px);
+            animate y { duration: Move.t(300ms); easing: Move.ease; }
             width: hours.preferred-width + 32px; height: 39px;
             background: game.accent;
             opacity: on ? 1 : 0;
-            animate opacity { duration: on ? (App.fast ? 100ms : 300ms) : 0ms; delay: on && !App.fast ? 300ms : 0ms; easing: Move.css; }
+            animate opacity { duration: on ? Move.f(App.fast ? 100ms : 300ms) : 0ms; delay: on && !App.fast ? Move.t(300ms) : 0ms; easing: Move.css; }
             hours := Text { text: game.line; color: game.on-accent; font-weight: 700; }
         }
         touch := TouchArea {
@@ -89,10 +79,11 @@ export component Theme inherits Window {
         }
     }
 
-    HorizontalLayout {
+    hints := Rectangle {
         visible: opening < 1;
-        x: parent.width - self.preferred-width - 24px + (edge-right - right); y: parent.height - 42px; height: 28px; width: self.preferred-width; spacing: 22px;
-        Hint { letter: "A"; text: "Open"; } Hint { letter: "B"; text: "Back"; } Hint { letter: "Y"; text: "Leave full screen"; }
+        width: inside.preferred-width + 48px; height: 56px;
+        x: parent.width - self.width + (edge-right - right) * (opening == 0 ? 0 : 1); y: parent.height - self.height; background: #050505;
+        inside := Hints { x: 24px; y: 14px; width: self.preferred-width; }
     }
 
     if opening > 0: Rectangle {
@@ -102,44 +93,19 @@ export component Theme inherits Window {
         Rectangle {
             x: -parent.x; width: root.width; height: root.height;
             background: #0c1013;
-            TouchArea {}
-            Image { source: App.page-back; width: 100%; height: 100%; image-fit: cover; }
-            Image {
-                source: App.video; width: 100%; height: 100%; image-fit: cover;
-                opacity: App.video-on ? 1 : 0;
-                animate opacity { duration: App.video-on ? 900ms : 0ms; easing: Move.css; }
-            }
-            Rectangle { background: @linear-gradient(180deg, #0c101300 52%, #0c1013e0 92%, #0c1013 100%); }
-            Image {
-                source: App.games[App.selected].logo;
-                x: 64px; width: Math.min(root.width * 0.36, 560px); height: root.height * 0.3;
-                y: root.height - 260px - self.height + (1 - logo-in) * 18px;
-                image-fit: contain; horizontal-alignment: ImageHorizontalAlignment.left; vertical-alignment: ImageVerticalAlignment.bottom;
-                opacity: logo-in;
-            }
-            Rectangle {
-                x: 64px; y: root.height - 170px + (1 - controls-in) * 18px; width: root.width - 128px; height: 64px;
-                opacity: controls-in;
-                HorizontalLayout {
-                    spacing: 20px;
-                    Button { main: true; text: "Play"; fill: App.games[App.selected].accent; ink: App.games[App.selected].on-accent; clicked => { App.play(); } }
-                    VerticalLayout {
-                        alignment: center;
-                        Text { text: App.games[App.selected].hours; color: #fff; font-size: 19px; font-weight: 700; }
-                        Text { text: App.games[App.selected].when; color: #ccd4da; font-size: 16.7px; }
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                    VerticalLayout { alignment: center; Button { text: App.muted ? "Sound off" : "Sound on"; clicked => { App.mute(); } } }
-                    VerticalLayout { alignment: center; Button { text: "Close"; clicked => { App.close(); } } }
-                }
+            GamePage {
+                width: 100%; height: 100%; window-height: root.height;
+                logo-in: Math.clamp((opening - 0.6) / 0.4, 0, 1); controls-in: Math.clamp((opening - 0.7) / 0.3, 0, 1); controls-rise: 18px;
             }
             // the cover never moves or scales: its sides soften and it dissolves into the page
             Image { visible: opening < 0.85; source: App.soft-cover; x: left; width: right - left; height: 100%; }
         }
     }
     if App.library-empty: Empty { width: 100%; height: 100%; }
+    Nothing { x: 64px; y: root.height / 2; }
     Notice { x: (parent.width - self.width) / 2; y: parent.height - 110px; }
     Popups { width: 100%; height: 100%; }
+    Typing { x: (root.width - self.width) / 2; y: 40px; }
     Keys {}
-    init => { Look.back = #050505; Look.card = #121212; Look.corner = 3px; Look.card-corner = 4px; }
+    init => { Look.back = #050505; Look.card = #121212; Look.corner = 3px; Look.card-corner = 4px; Look.natural = 1.088; }
 }

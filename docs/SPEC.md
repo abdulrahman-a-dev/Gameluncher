@@ -421,7 +421,11 @@ Suggested crates (proposed, check current versions): `slint`, `slint-interpreter
 | Opening the launcher | under 1 second | first picture 0.54 s, all covers 0.99 s |
 | Scanning the 32 folders | right exe or "Not sure", never a wrong "Ready" | passed (test `the_owners_games`) |
 
-**Still to smooth out (step 4):** one stutter the first time something is used: first search letter 43 ms, switching screens 33 to 45 ms, first slice opening 20 and 29 ms (the second is the video player starting, make it earlier). Later uses are smooth.
+**After step 4** (two full runs, 2026-12-28, all three themes): holding a direction 0.1 to 1.1% late, slice opening 0.0 to 0.2%, trailer 0.0 to 0.1%, pop-up 0.5 to 0.7%, side panel 0.5%, Settings, Edit and Add 0.4 to 0.5%. **Still above the targets:** search 2.7 to 3.7% on the first letters (Names 1.2 to 2.5%), changing screen or theme 0.6 to 2.7% with one picture of about 50 ms when entering full screen, and memory with a trailer in Names 307 to 341 MB (Slices 259 to 283). First idea for the memory: all three themes stay loaded at about 30 MB each, only the two chosen ones are needed.
+
+**How the first-use stutters went away:** Skia writes its graphics programs as text while it draws, and Windows took 30 to 100 ms to make each. `src/programs.rs` answers that call from saved results, shipped in `src/programs.bin`. New ones are added to `programs.bin` in the data folder. After visual changes or a Slint update, walk through every screen and append that file to the shipped one.
+
+**In themes, everything outside the window must be `visible: false`.** Slint does not draw it, but still walks through all its parts on every picture: it cost 1 ms of the 6 ms there are.
 
 **Slint's accessibility is switched off** (Cargo.toml). With it on, Slint rebuilt its screen reader tree on every movement, 5 to 10 ms each time, whenever any program on the PC asked for it: 20 to 47% late frames. The cost is that screen readers cannot read the launcher.
 
@@ -429,7 +433,7 @@ Suggested crates (proposed, check current versions): `slint`, `slint-interpreter
 1. App skeleton: window, data folder, settings, single instance, logging. (done 2026-12-28; data is in `%APPDATA%\Gameluncher`, or the folder in `GAMELUNCHER_DATA`)
 2. Scanning, adding, library, search, Steam, drag and drop, first run. (done 2026-12-28; the owner's folders give 30 games, 4 of them "Not sure", plus 10 from Steam)
 3. Art and the Edit pop-up. (done 2026-12-28, 38 of the owner's 40 games matched by themselves; the Music tab comes with step 6, the Game tab with step 7. SteamGridDB is written but not tested: it needs the owner's key)
-4. Glow, then Slices, then Names; full screen; keyboard, mouse and controller.
+4. Glow, then Slices, then Names; full screen; keyboard, mouse and controller. (built 2026-12-28; the owner still has to judge the motion, a real controller is not tested, and a few long descriptions break their lines a little differently from the mockup)
 5. Play, watcher, playtime, Playnite copy.
 6. Trailers with sound, descriptions, music search, listening and download.
 7. All settings and customization (9b), app behavior (9c).
