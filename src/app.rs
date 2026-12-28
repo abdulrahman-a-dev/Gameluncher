@@ -1,14 +1,17 @@
-//! Step 0: can Slint do this smoothly? One window, 50 games, both kinds of mode, every hard effect, all measured.
-//! `gameluncher` lets you try it, `gameluncher --proof` plays a fixed script and writes data/proof.txt.
-use crate::{gfx::{self, Effect, Gfx}, motion::{Camera, EASE, Held, bezier}, video::{Cmd, Player}};
+//! The launcher itself: one window, the games in it, and everything that moves by the app's own clock.
+use crate::{data::{self, Place, Settings}, gfx::{self, Effect, Gfx}, motion::{Camera, EASE, Held, bezier}, video::{Cmd, Player}};
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel, wgpu_30::wgpu};
 use slint_interpreter::{Compiler, ComponentDefinition, ComponentInstance, Struct, Value};
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, time::Instant};
 use slint::winit_030::WinitWindowAccessor;
 
-type R<T> = Result<T, Box<dyn std::error::Error>>;
+mod proof;
+use proof::Script;
+
+pub type R<T> = Result<T, Box<dyn std::error::Error>>;
 const NAMES: [(u32, &str, u32, &str); 18] = [(3489700, "Stellar Blade", 31, "Today"), (1245620, "Elden Ring", 118, "Yesterday"), (1621690, "Core Keeper", 46, "2 days ago"), (764790, "The Messenger", 9, "4 days ago"), (2322010, "God of War Ragnarök", 27, "Last week"), (1671210, "Deltarune", 14, "Last week"), (1657630, "Slime Rancher 2", 22, "2 weeks ago"), (368340, "CrossCode", 38, "3 weeks ago"), (108600, "Project Zomboid", 64, "Last month"), (2420110, "Horizon Forbidden West", 17, "Last month"), (606160, "Routine", 5, "2 months ago"), (1227690, "Severed Steel", 7, "2 months ago"), (1478500, "Big Walk", 3, "3 months ago"), (1086940, "Baldur's Gate 3", 1, "Last year"), (413150, "Stardew Valley", 80, "Last year"), (2161700, "Persona 3 Reload", 12, "Last year"), (1623730, "Palworld", 6, "Last year"), (234140, "Mad Max", 2, "Last year")];
 const COUNT: usize = 50;
+const THEMES: [&str; 2] = ["glow", "slices"];
 
 struct Game { id: u32, name: String, slot: usize, shown: bool, rim: Option<wgpu::Texture>, tall: Option<wgpu::Texture>, glow: [f32; 3], open: f32, from: f32 }
 
@@ -16,6 +19,7 @@ struct Game { id: u32, name: String, slot: usize, shown: bool, rim: Option<wgpu:
 enum Art { Cover { cover: wgpu::Texture, bloom: wgpu::Texture, rim: wgpu::Texture, hue: f32 }, Tall(wgpu::Texture), Logo(wgpu::Texture), Back(bool, wgpu::Texture) }
 
 struct App {
+    s: Settings, keep: bool,
     g: Rc<Gfx>, inst: ComponentInstance, defs: HashMap<&'static str, ComponentDefinition>,
     theme: &'static str, full: bool,
     games: Vec<Game>, rows: Rc<VecModel<Value>>, slices: Rc<VecModel<Value>>,
@@ -103,7 +107,7 @@ impl App {
         self.asked.push(key);
         let (d, q, id, dir) = (self.g.device.clone(), self.g.queue.clone(), self.games[i].id, root());
         let _ = self.work.send(Box::new(move || {
-            let kept = dir.join(format!("data/cache/{id}_{}.png", if key.1 { "full" } else { "soft" })).with_extension(if key.1 { "jpg" } else { "png" });
+            let kept = data::dir().join(format!("cache/{id}_{}.png", if key.1 { "full" } else { "soft" })).with_extension(if key.1 { "jpg" } else { "png" });
             let p = gfx::open(&kept).unwrap_or_else(|| {
                 let hero = gfx::open(&dir.join(format!("mockups/art/{id}_h.jpg"))).unwrap_or_else(|| image::RgbaImage::new(16, 9));
                 let p = if key.1 { gfx::fill(&hero, 1920, 1080) } else { gfx::blurred_stage(&hero) };
@@ -197,14 +201,17 @@ impl App {
     }
     fn mute(&mut self) {
         self.muted = !self.muted;
+        self.s.muted = self.muted;
         self.set("muted", Value::Bool(self.muted));
-        if let Some(p) = &self.player { p.send(Cmd::Sound(!self.muted, 0.6)) }
+        if let Some(p) = &self.player { p.send(Cmd::Sound(!self.muted, self.s.trailer_volume)) }
     }
 
     /// Swap the theme inside the same window.
     fn look(&mut self, theme: &'static str, full: bool) -> R<()> {
         self.open_game(false);
         self.held.clear();
+        self.remember();
+        let theme = if self.defs.contains_key(theme) { theme } else { "glow" };
         if theme != self.theme { self.inst = make(&self.defs[theme], Some(&self.inst))?; self.theme = theme }
         self.full = full;
         self.dress();
@@ -218,6 +225,25 @@ impl App {
         self.games[self.sel].open = 1.;
         self.following = true;
         Ok(())
+    }
+    /// Normal mode or full screen, each with the theme chosen for it.
+    fn mode(&mut self, full: bool) {
+        let want = if full { &self.s.theme_full } else { &self.s.theme_normal };
+        let theme = THEMES.into_iter().find(|t| t == want).unwrap_or("glow");
+        if let Err(e) = self.look(theme, full) { data::log(&format!("theme {theme}: {e}")) }
+    }
+    /// Notes where the window is. A full screen or maximized window keeps the place it goes back to.
+    fn remember(&mut self) {
+        let w = self.inst.window();
+        if self.first_frame.is_none() || self.full || w.is_minimized() { return }
+        let old = self.s.window.unwrap_or_default();
+        let (p, z) = (w.position(), w.size());
+        self.s.window = Some(if w.is_maximized() && old.w > 0 { Place { max: true, ..old } } else { Place { x: p.x, y: p.y, w: z.width, h: z.height, max: w.is_maximized() } });
+    }
+    fn save(&mut self) {
+        self.remember();
+        (self.s.full, self.s.selected) = (self.full, self.games[self.sel].name.clone());
+        if self.keep && let Err(e) = data::save(&data::dir().join("settings.json"), &self.s) { data::log(&format!("could not save the settings: {e}")) }
     }
     /// Give a fresh theme everything it needs.
     fn dress(&self) {
@@ -236,9 +262,9 @@ impl App {
         let now = self.now();
         if let Some(d) = arrow(t) { if !repeat { self.step(d); self.held.press(d, now) } return true }
         if repeat && !is(Backspace) { return true }
-        if is(Escape) { if self.open { self.open_game(false) } else if self.full { self.look("glow", false).ok(); } else { self.search("") } }
+        if is(Escape) { if self.open { self.open_game(false) } else if self.full { self.mode(false) } else { self.search("") } }
         else if is(Return) { self.open_game(true) }
-        else if is(F11) { let f = !self.full; self.look(if f { "slices" } else { "glow" }, f).ok(); }
+        else if is(F11) { self.mode(!self.full) }
         else if is(F1) { self.look("glow", false).ok(); }
         else if is(F2) { self.look("glow", true).ok(); }
         else if is(F3) { self.look("slices", true).ok(); }
@@ -336,7 +362,7 @@ impl App {
                 if self.player.is_none() {
                     match Player::new(&self.g, || { let _ = slint::invoke_from_event_loop(|| { app(|a| a.inst.window().request_redraw()); }); }) {
                         Ok(p) => { self.pictures = p.textures.iter().map(|t| Image::try_from(t.clone()).unwrap()).collect(); self.player = Some(p) }
-                        Err(e) => eprintln!("no trailers: {e}"),
+                        Err(e) => data::log(&format!("no trailers: {e}")),
                     }
                 }
                 if let Some(p) = &mut self.player {
@@ -344,12 +370,12 @@ impl App {
                     let id = self.games[self.sel].id;
                     let url = self.trailers.get(&id).cloned().unwrap_or_else(|| root().join(format!("mockups/art/{id}_t.mp4")).display().to_string());
                     p.send(Cmd::Load(url));
-                    p.send(Cmd::Sound(!self.muted, 0.6));
+                    p.send(Cmd::Sound(!self.muted, self.s.trailer_volume));
                 }
             } else if self.trailer == 1 && t > 1. { self.trailer = 2; if let Some(p) = &self.player { p.send(Cmd::Play) } }
             let g = self.g.clone();
             if let Some(p) = &mut self.player {
-                if let Some(e) = p.error() { eprintln!("{e}"); if let Some(s) = &mut self.script { s.notes.push(e) } }
+                if let Some(e) = p.error() { data::log(&e); if let Some(s) = &mut self.script { s.notes.push(e) } }
                 if let Some(i) = p.newest(&g) {
                     let v = Value::Image(self.pictures[i].clone());
                     self.set("video", v);
@@ -363,17 +389,6 @@ impl App {
             // straight to the window: Slint's own request goes through a 6 ms timer, which beats against a 165 Hz screen
             self.inst.window().with_winit_window(|w| w.request_redraw());
         }
-    }
-}
-
-/// For the measured run: when a picture has been handed over.
-struct Awake;
-impl slint::winit_030::CustomApplicationHandler for Awake {
-    fn about_to_wait(&mut self, _: &slint::winit_030::winit::event_loop::ActiveEventLoop) -> slint::winit_030::EventResult {
-        app(|a| {
-            if let Some(s) = &mut a.script { s.idle() }
-        });
-        slint::winit_030::EventResult::Propagate
     }
 }
 
@@ -404,24 +419,32 @@ fn arrow(t: &str) -> Option<i8> {
     [LeftArrow, RightArrow, UpArrow, DownArrow].into_iter().position(|k| t.starts_with(char::from(k))).map(|d| d as i8)
 }
 
-pub fn run() -> R<()> {
+/// `settings` is None for the measured run: it always starts the same and changes nothing.
+pub fn run(settings: Option<Settings>) -> R<()> {
     let start = Instant::now();
+    let keep = settings.is_some();
+    let s = settings.unwrap_or_default();
     let arg = |s: &str| std::env::args().any(|a| a == s);
     let g = Rc::new(Gfx::new());
-    slint::BackendSelector::new().backend_name("winit".into()).renderer_name("skia".into()).with_winit_custom_application_handler(Awake)
+    slint::BackendSelector::new().backend_name("winit".into()).renderer_name("skia".into()).with_winit_custom_application_handler(proof::Awake)
         .require_wgpu_30(slint::wgpu_30::WGPUConfiguration::Manual { instance: g.instance.clone(), adapter: g.adapter.clone(), device: g.device.clone(), queue: g.queue.clone() })
         .select()?;
     let gpu = start.elapsed().as_secs_f64();
 
     let dir = root();
     let mut defs = HashMap::new();
-    for t in ["glow", "slices"] {
+    for t in THEMES {
         let mut c = Compiler::new();
         c.set_library_paths(HashMap::from([("launcher".into(), dir.join("themes/shared"))]));
         c.set_edition((1, 19));
         let r = wait(c.build_from_path(dir.join("themes").join(t).join("theme.slint")));
-        if r.has_errors() { return Err(r.diagnostics().map(|d| d.to_string()).collect::<Vec<_>>().join("\n").into()) }
-        for d in r.diagnostics() { eprintln!("{d}") }
+        if r.has_errors() {
+            let e = r.diagnostics().map(|d| d.to_string()).collect::<Vec<_>>().join("\n");
+            if t == "glow" { return Err(e.into()) }
+            data::log(&format!("theme {t} is broken, using Glow instead:\n{e}"));
+            continue;
+        }
+        for d in r.diagnostics() { data::log(&format!("{d}")) }
         defs.insert(t, r.component("Theme").ok_or("theme.slint must export `Theme`")?);
     }
     let themes = start.elapsed().as_secs_f64();
@@ -434,7 +457,14 @@ pub fn run() -> R<()> {
     }
 
     let inst = make(&defs["glow"], None)?;
-    inst.window().set_size(slint::LogicalSize::new(1600., 900.));
+    match s.window.filter(on_a_screen) {
+        Some(p) => {
+            inst.window().set_position(slint::PhysicalPosition::new(p.x, p.y));
+            inst.window().set_size(slint::PhysicalSize::new(p.w, p.h));
+            inst.window().set_maximized(p.max);
+        }
+        None => inst.window().set_size(slint::LogicalSize::new(1600., 900.)),
+    }
     let empty = gfx::texture(&g.device, 1, 1);
     let games: Vec<Game> = (0..COUNT).map(|i| { let (id, name, ..) = NAMES[i % 18]; Game { id, name: if i < 18 { name.into() } else { format!("{name} {}", i / 18 + 1) }, slot: i, shown: true, rim: None, tall: None, glow: [1.; 3], open: 0., from: 0. } }).collect();
     let rows = Rc::new(VecModel::from(games.iter().enumerate().map(|(i, x)| {
@@ -453,16 +483,20 @@ pub fn run() -> R<()> {
     let trailers = std::fs::read_to_string(dir.join("mockups/art/trailers.js")).unwrap_or_default().lines()
         .filter_map(|l| { let mut p = l.split('"'); Some((p.nth(1)?.parse().ok()?, p.nth(1)?.to_string())) }).collect();
 
+    let (muted, full) = (s.muted, s.full);
+    let sel = games.iter().position(|x| x.name == s.selected).unwrap_or(0);
     let mut a = App {
-        g: g.clone(), inst, defs, theme: "glow", full: false, games, rows, slices, sel: 0, query: String::new(), count: COUNT,
+        s, keep, g: g.clone(), inst, defs, theme: "glow", full: false, games, rows, slices, sel, query: String::new(), count: COUNT,
         held: Held::default(), last_pick: -9., fast_until: 0., fast: false, camera: Camera::default(), following: false, wheel: false,
         picked_at: 0., quick: false, rims, lit: [-1; 3], lit_now: 0, slice_at: 0., slice_time: 0.55, slice_curve: EASE,
-        backs: HashMap::new(), back_order: vec![], back_shown: None, back_b: false, asked: vec![], soft: None, open: false, opened_at: 0., trailer: 0, muted: true,
+        backs: HashMap::new(), back_order: vec![], back_shown: None, back_b: false, asked: vec![], soft: None, open: false, opened_at: 0., trailer: 0, muted,
         player: None, pictures: vec![], trailers, work, start, last: 0., unglide: 0,
         script: arg("--proof").then(Script::default), first_frame: None, pictures_ready: None, waiting: COUNT,
     };
     a.dress();
-    a.select(0);
+    a.select(sel);
+    a.following = true;
+    if full { a.mode(true) }
     for (i, x) in a.games.iter().enumerate() {
         let (d, q, id, dir) = (g.device.clone(), g.queue.clone(), x.id, dir.clone());
         a.work.send(Box::new(move || {
@@ -478,17 +512,14 @@ pub fn run() -> R<()> {
             }
         }))?;
     }
-    eprintln!("graphics card {gpu:.2} s, themes {:.2} s, window made {:.2} s", themes - gpu, start.elapsed().as_secs_f64() - themes);
+    data::log(&format!("graphics card {gpu:.2} s, themes {:.2} s, window made {:.2} s", themes - gpu, start.elapsed().as_secs_f64() - themes));
     a.inst.window().set_rendering_notifier(|s, _| match s {
         slint::RenderingState::BeforeRendering => { app(|a| { a.tick_script(); if let Some(s) = &mut a.script { s.begin() } a.frame() }); }
         slint::RenderingState::AfterRendering => { app(|a| { let g = a.g.clone(); if let Some(s) = &mut a.script { s.end(&g) } }); }
         _ => {}
     }).map_err(|e| format!("{e:?}"))?;
     if let Some(s) = &mut a.script {
-        // `--proof full,light`: only the parts whose name has one of these words
-        let only = std::env::args().skip_while(|x| x != "--proof").nth(1).unwrap_or_default();
-        let mut on = true;
-        s.steps = STEPS.iter().filter(|x| { if !x.1.is_empty() { on = ["starting", "end"].contains(&x.1) || only.split(',').any(|w| x.1.contains(w)) } on }).collect();
+        s.steps = proof::steps();
         s.clock = gfx::Clock::new(&g);
         a.inst.window().on_winit_window_event(|_, e| {
             if matches!(e, slint::winit_030::winit::event::WindowEvent::RedrawRequested) { app(|a| { let g = a.g.clone(); if let Some(s) = &mut a.script { s.asked(&g) } }); }
@@ -498,8 +529,25 @@ pub fn run() -> R<()> {
     let handle = a.inst.clone_strong();
     APP.with(|x| *x.borrow_mut() = Some(a));
     handle.run()?;
-    APP.with(|x| x.borrow_mut().take());
-    Ok(())
+    app(|a| a.save());
+    // leave at once: taking the graphics down piece by piece while the card still draws the last picture
+    // crashes inside Direct3D (0x87A), and Windows frees everything anyway
+    std::process::exit(0)
+}
+
+/// Someone started the launcher again: show this one.
+pub fn come_forward() {
+    let _ = slint::invoke_from_event_loop(|| { app(|a| {
+        a.inst.window().set_minimized(false);
+        a.inst.window().with_winit_window(|w| w.focus_window());
+    }); });
+}
+
+/// Is enough of the title bar on a screen that is still connected?
+fn on_a_screen(p: &Place) -> bool {
+    use windows::Win32::{Foundation::RECT, Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect}};
+    let bar = RECT { left: p.x + 100, top: p.y + 10, right: p.x + p.w as i32 - 100, bottom: p.y + 30 };
+    p.w >= 300 && p.h >= 200 && unsafe { !MonitorFromRect(&bar, MONITOR_DEFAULTTONULL).is_invalid() }
 }
 
 fn wait<F: Future>(f: F) -> F::Output {
@@ -514,104 +562,4 @@ pub fn memory() -> f64 {
     let mut c = PROCESS_MEMORY_COUNTERS_EX2 { cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32, ..Default::default() };
     unsafe { let _ = GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut c).cast(), c.cb); }
     c.PrivateWorkingSetSize as f64 / 1048576.
-}
-
-// ---- the measured run
-/// One picture. Milliseconds: since the one before, waiting for a free picture, drawing, handing over and the event loop, and the card's own time.
-#[derive(Default, Clone, Copy)]
-struct Shot { at: f64, gap: f32, wait: f32, work: f32, hand: f32, rest: f32, card: (u32, u32) }
-#[derive(Default)]
-struct Script { at: usize, began: f64, part: &'static str, parts: Vec<(&'static str, Vec<Shot>, f64)>, prev: Option<Instant>, asked: Option<Instant>, done: Option<Instant>, now: Shot, clock: Option<gfx::Clock>, notes: Vec<String>, pictures: u32, steps: Vec<&'static Step>, born: Option<Instant> }
-
-fn ms(t: Option<Instant>) -> f32 { t.map_or(0., |t| t.elapsed().as_secs_f32() * 1000.) }
-impl Script {
-    /// The window asks for a picture: the one before is completely handed over.
-    fn asked(&mut self, g: &Gfx) {
-        if let Some(d) = self.done.take() {
-            self.now.rest = ms(Some(d));
-            if let Some(c) = &mut self.clock { self.now.card.1 = c.mark(g) }
-            if let Some(x) = self.parts.last_mut() { x.1.push(self.now) }
-        }
-        self.asked = Some(Instant::now());
-    }
-    fn idle(&mut self) { if self.now.hand == 0. && self.done.is_some() { self.now.hand = ms(self.done) } }
-    fn begin(&mut self) {
-        self.now = Shot { at: self.born.get_or_insert_with(Instant::now).elapsed().as_secs_f64(), gap: ms(self.prev), wait: ms(self.asked), ..Default::default() };
-        self.prev = Some(Instant::now());
-    }
-    fn end(&mut self, g: &Gfx) {
-        self.now.work = ms(self.prev);
-        if let Some(c) = &mut self.clock { self.now.card.0 = c.mark(g) }
-        self.done = Some(Instant::now());
-    }
-}
-
-type Step = (f64, &'static str, fn(&mut App));
-/// (seconds after the previous step, name of the part that starts here or "", what to do)
-const STEPS: &[Step] = &[
-    (0.0, "starting", |_| {}),
-    (3.0, "grid: holding a direction", |a| { let n = a.now(); a.step(1); a.held.press(1, n) }),
-    (5.2, "", |a| a.held.clear()),
-    (0.8, "search: typing fast", |a| a.search("s")),
-    (0.12, "", |a| a.search("st")), (0.12, "", |a| a.search("ste")), (0.7, "", |a| a.search("st")), (0.1, "", |a| a.search("s")), (0.1, "", |a| a.search("")),
-    (0.9, "", |a| a.search("e")), (0.15, "", |a| a.search("")), (0.7, "", |a| a.search("ro")), (0.7, "", |a| a.search("")),
-    (0.9, "switching to full screen", |a| { a.look("glow", true).unwrap() }),
-    (2.0, "light border: slow steps", |a| a.step(1)),
-    (1.2, "", |a| a.step(1)), (1.2, "", |a| a.step(1)),
-    (1.2, "light border: holding a direction", |a| { let n = a.now(); a.step(1); a.held.press(1, n) }),
-    (4.8, "", |a| a.held.clear()),
-    (0.8, "switching theme", |a| { a.select(0); a.look("slices", true).unwrap() }),
-    (2.0, "slices: holding a direction", |a| { let n = a.now(); a.step(1); a.held.press(1, n) }),
-    (5.0, "", |a| a.held.clear()),
-    (0.6, "", |a| a.select(3)), (0.8, "", |a| a.following = true),
-    (1.2, "slice widening and closing", |a| a.open_game(true)),
-    (0.95, "", |a| a.open_game(false)), (0.9, "", |a| a.open_game(true)), (0.95, "", |a| a.open_game(false)),
-    (0.9, "trailer with sound", |a| { a.open_game(true); if a.muted { a.mute() } }),
-    (9.0, "", |a| { a.mute(); a.open_game(false) }),
-    (1.0, "end", |_| {}),
-];
-
-impl App {
-    fn tick_script(&mut self) {
-        let now = self.now();
-        let Some(s) = &mut self.script else { return };
-        while let Some(&&(after, name, f)) = s.steps.get(s.at) && now >= s.began + after {
-            s.at += 1;
-            s.began = now;
-            if !name.is_empty() {
-                let m = memory();
-                if let Some(x) = s.parts.last_mut() { x.2 = m }
-                s.part = name;
-                s.parts.push((name, vec![], m));
-            }
-            if name == "end" { self.report(); let _ = slint::quit_event_loop(); return }
-            f(self);
-            return;
-        }
-    }
-    fn report(&self) {
-        let s = self.script.as_ref().unwrap();
-        let hz = self.inst.window().with_winit_window(|w| w.current_monitor().and_then(|m| m.refresh_rate_millihertz())).flatten().unwrap_or(60000) as f32 / 1000.;
-        let period = 1000. / hz;
-        let mut o = format!("window {:?}, screen {hz:.0} Hz ({period:.2} ms), first picture after {:.2} s, all {COUNT} covers after {:.2} s\n", self.inst.window().size(), self.first_frame.unwrap_or(0.), self.pictures_ready.unwrap_or(0.));
-        let card = s.clock.as_ref().map(|c| c.read(&self.g)).unwrap_or_default();
-        o += &format!("{:<36}{:>7}{:>6}{:>8}{:>9}{:>8}{:>8}{:>8}{:>8}{:>8}{:>8}{:>8}{:>6}\n", "part (ms)", "frames", "late", "late %", "worst", "wait", "work", "w 99%", "hand", "rest", "card", "c 99%", "MB");
-        for (name, shots, mb) in &s.parts {
-            if shots.is_empty() { continue }
-            let n = shots.len();
-            let late: usize = shots.iter().map(|x| (x.gap / period - 0.5).floor().max(0.) as usize).sum();
-            let col = |f: &dyn Fn(&Shot) -> f32| { let mut v: Vec<f32> = shots.iter().map(f).collect(); v.sort_by(f32::total_cmp); (v.iter().sum::<f32>() / n as f32, v[n * 99 / 100], v[n - 1]) };
-            let (work, gpu) = (col(&|x| x.work), col(&|x| card.get(x.card.1 as usize).map_or(0., |b| (b - card[x.card.0 as usize]) as f32)));
-            o += &format!("{name:<36}{n:>7}{late:>6}{:>7.2}%{:>9.1}{:>8.2}{:>8.2}{:>8.2}{:>8.2}{:>8.2}{:>8.2}{:>8.2}{mb:>6.0}\n", 100. * late as f32 / (n + late) as f32, col(&|x| x.gap).2, col(&|x| x.wait).0, work.0, work.1, col(&|x| x.hand).0, col(&|x| x.rest).0, gpu.0, gpu.1);
-        }
-        o += "\nlate pictures (seconds into the part: ms since the one before, of which wait + work + rest)\n";
-        for (name, shots, _) in s.parts.iter().skip(1) {
-            let list: Vec<String> = shots.iter().enumerate().filter(|(i, x)| *i > 0 && x.gap > period * 1.5).map(|(i, x)| { let b = &shots[i - 1]; format!("{:.2}: {:.0}={:.0}+{:.0}+{:.0}", x.at - shots[0].at, x.gap, x.wait, b.work, b.rest) }).collect();
-            if !list.is_empty() { o += &format!("  {name}: {}\n", list[..list.len().min(12)].join(", ")) }
-        }
-        o += &format!("trailer pictures shown: {}\n{}\n", s.pictures, s.notes.join("\n"));
-        let _ = std::fs::create_dir_all(root().join("data"));
-        let _ = std::fs::write(root().join("data/proof.txt"), &o);
-        println!("{o}");
-    }
 }

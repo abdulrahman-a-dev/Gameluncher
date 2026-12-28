@@ -1,15 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod app;
+mod data;
 mod gfx;
 mod motion;
-mod proof;
 mod video;
 
 fn main() {
-    if std::env::args().any(|a| a == "--watch") {
+    let arg = |s: &str| std::env::args().any(|a| a == s);
+    if arg("--watch") {
         // stand-in for the watcher that stays while a game runs: no window, no graphics
         std::thread::sleep(std::time::Duration::from_secs(8));
-        println!("{:.1} MB", proof::memory());
+        println!("{:.1} MB", app::memory());
         return;
     }
-    if let Err(e) = proof::run() { eprintln!("{e}"); std::process::exit(1) }
+    let proof = arg("--proof");
+    if !proof && !data::only_copy(app::come_forward) { return }
+    data::start_log();
+    let settings = (!proof).then(|| data::load(&data::dir().join("settings.json")));
+    if let Err(e) = app::run(settings) { data::log(&format!("could not start: {e}")); std::process::exit(1) }
 }

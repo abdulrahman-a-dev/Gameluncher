@@ -396,7 +396,7 @@ In the user's app data folder: one library file (saved safely, one backup), one 
 - Glow, Slices and Names load the same way as anyone else's theme, so each is an example to copy.
 - Themes cannot start programs. Refuse files and links outside the theme folder.
 
-Hard parts in Slint. All proven in step 0 except listening to YouTube audio, the hover triangle and streaming a trailer straight from Steam:
+Hard parts in Slint. All proven in step 0 (the trailer streamed straight from Steam, with sound) except listening to YouTube audio and the hover triangle:
 - blur and color boosts: make these pictures once in Rust and save them
 - the lit rim: a prepared blurred cover shown through a ring, with an animated conic gradient
 - the spring curve and gliding lists: may need positions worked out in Rust
@@ -422,8 +422,8 @@ Suggested crates (proposed, check current versions): `slint`, `slint-interpreter
 
 **Slint's accessibility is switched off** (Cargo.toml). With it on, Slint rebuilt its screen reader tree on every movement, 5 to 10 ms each time, whenever any program on the PC asked for it: 20 to 47% late frames. The cost is that screen readers cannot read the launcher.
 
-0. **Proof.** One window, 50 covers, a theme loaded from a file, the full screen light border, the gliding search, holding a direction with the gliding camera, the slice widening, one trailer with sound. Measure every target. **If Slint misses them, stop and talk to the owner.**
-1. App skeleton: window, data folder, settings, single instance, logging.
+0. **Proof (done 2026-12-28, passed).** One window, 50 covers, a theme loaded from a file, the full screen light border, the gliding search, holding a direction with the gliding camera, the slice widening, one trailer with sound. Measure every target. **If Slint misses them, stop and talk to the owner.**
+1. App skeleton: window, data folder, settings, single instance, logging. (done 2026-12-28; data is in `%APPDATA%\Gameluncher`, or the folder in `GAMELUNCHER_DATA`)
 2. Scanning, adding, library, search, Steam, drag and drop, first run.
 3. Art and the Edit pop-up.
 4. Glow, then Slices, then Names; full screen; keyboard, mouse and controller.
