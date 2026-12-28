@@ -159,14 +159,19 @@ pub fn drive() {
             match what.as_str() {
                 "key" => { send(E::KeyPressed { text: text() }); send(E::KeyReleased { text: text() }) }
                 "down" => send(E::KeyPressed { text: text() }), "up" => send(E::KeyReleased { text: text() }),
-                "pad" => { let b = match w[1].as_str() { "a" => input::Pad::A, "b" => input::Pad::B, "x" => input::Pad::X, "y" => input::Pad::Y, "menu" => input::Pad::Menu, "view" => input::Pad::View, d => input::Pad::Dir(["left", "right", "up", "down"].iter().position(|x| *x == d).unwrap_or(0) as i8) }; app(|a| a.awake = true); input::pressed(b, true, false); input::pressed(b, false, false) }
+                "pad" => { let b = match keys::PADS.iter().find(|p| p.0 == w[1]) { Some(p) => input::Pad::Btn(p.0), None => input::Pad::Dir(["left", "right", "up", "down"].iter().position(|x| *x == w[1]).unwrap_or(0) as i8) }; app(|a| a.awake = true); input::pressed(b, true, false); input::pressed(b, false, false) }
                 "mouse" => mouse(),
                 "click" => { mouse(); send(E::PointerPressed { position: at, button: PointerEventButton::Left }); send(E::PointerReleased { position: at, button: PointerEventButton::Left }) }
                 "wheel" => send(E::PointerScrolled { position: at, delta_x: 0., delta_y: n(3) }),
                 "look" => { app(|a| a.look(&w[1], w[2] == "full").unwrap()); }
-                "edge" => { app(|a| { a.edge(n(1) as u8); a.dress_settings() }); }
+                "edge" => { app(|a| { let old = a.s.clone(); a.s.edge = n(1) as u8; a.apply(&old); a.dress_settings() }); }
                 "size" => win.window().set_size(slint::LogicalSize::new(n(1), n(2))),
                 "shot" => match win.window().take_snapshot() { Ok(p) => { image::RgbaImage::from_raw(p.width(), p.height(), p.as_bytes().to_vec()).unwrap().save(&w[1]).unwrap() } Err(e) => println!("no picture: {e}") },
+                "answer" => { app(|a| a.answered(n(1) as usize, match w[2].strip_prefix('=') { Some(t) => settings::Got::Text(format!("{t} {}", w[3..].join(" ")).trim().into()), None => settings::Got::Pick(n(2) as usize) })); }
+                "section" => { app(|a| { let (x, y) = a.size(); if !a.popup_on { a.action("settings", [x / 2., y / 2.]) } a.settings_named(&w[1..].join(" ")) }); }
+                "tab" => { app(|a| { let (x, y) = a.size(); if !a.popup_on { a.action("edit", [x / 2., y / 2.]) } a.edit_tab(n(1) as usize) }); }
+                "theme" => { app(|a| a.add_theme(w[1..].join(" ").into())); }
+                "close" => win.window().dispatch_event(E::CloseRequested),
                 "state" => { app(|a| println!("theme {} full {} open {} peek {} game {} focus {:?} layer {} count {} camera {:.0} page {:.0}", a.theme, a.full, a.open, a.peek, a.lib.games[a.sel].name, a.focus, a.layer(), a.count, a.camera.pos, a.page.pos)); }
                 "quit" => std::process::exit(0),
                 x => println!("what is {x}?"),

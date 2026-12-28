@@ -250,6 +250,8 @@ One pop-up like today's, with sections down the left side. Every change shows at
 | App | start with Windows (off); start in full screen (off); open in full screen when a controller is pressed (off); tray icon (off); what happens while a game runs (close, owner) ; data folder; back up and restore the library; check for updates; about, "Made with Slint", licenses |
 | Themes | list of installed themes with preview; add from a zip or folder; open themes folder; reload |
 
+Added while building (proposed): Settings also has "Speed of movements" 50 to 150%, "Scrolling" Soft, Normal or Quick, the light that crosses the cover (**off**: in the mockup the cover hides it, so off is what the mockup shows), and which source comes first for covers, backgrounds and logos once a SteamGridDB key is there. "Back up" makes one zip without trailers and prepared copies; "Restore" puts what it replaces into the folder `replaced`. Answers that delete something are asked twice ("Really?").
+
 **Edit a game** also gets (proposed), as a further tab "Game": name, exe to start, launch arguments, run as administrator, working folder, hours played correction, collections, trailer and music on/off, open folder, remove from library (never deletes game files).
 
 ## 9c. Being an app (proposed unless marked)
@@ -403,7 +405,8 @@ In the user's app data folder: one library file (saved safely, one backup), one 
 **Theme = a folder:** `theme.json` (name, maker, version, modes, how a game opens), `theme.slint` (layout, colors, motion), pictures and fonts.
 - The app gives every theme the same data and actions. Themes only decide look and movement.
 - Glow, Slices and Names load the same way as anyone else's theme, so each is an example to copy.
-- Themes cannot start programs. Refuse files and links outside the theme folder.
+- Themes cannot start programs. Refuse files and links outside the theme folder. (built: `src/app/themes.rs` reads every `.slint` file before loading it)
+- Only the two chosen themes stay loaded. `preview.jpg` in the theme folder is its picture in Settings.
 
 Hard parts in Slint. All proven in step 0 (the trailer streamed straight from Steam, with sound) except listening to YouTube audio and the hover triangle:
 - blur and color boosts: make these pictures once in Rust and save them
@@ -442,7 +445,7 @@ Suggested crates (proposed, check current versions): `slint`, `slint-interpreter
 4. Glow, then Slices, then Names; full screen; keyboard, mouse and controller. (built 2026-12-28; the owner still has to judge the motion, a real controller is not tested, and a few long descriptions break their lines a little differently from the mockup)
 5. Play, watcher, playtime, Playnite copy. (built 2026-12-28; the Playnite reader found 30 games in a copy of the owner's library, 21 with hours. Playnite must be closed while its hours are copied)
 6. Trailers with sound, descriptions, music search, listening and download. (built 2026-12-28; **yt-dlp itself is not tested**: it is not on the owner's PC, a stand-in answered instead)
-7. All settings and customization (9b), app behavior (9c).
+7. All settings and customization (9b), app behavior (9c). (built 2026-12-28; **not tested by hand yet**: a real controller with vibration and changed buttons, the tray icon, starting with Windows. All text is still in the code where it is used, not in one place for translation)
 8. Theme guide, installer, updates, polish.
 
 Each step ends with something the owner can open and try, committed in git. Compare each screen with its picture in `docs/shots/`, and each movement with the mockup, before calling it done. The mockup is done only when the owner says so: motion is judged by eye, so show it, do not just report numbers.

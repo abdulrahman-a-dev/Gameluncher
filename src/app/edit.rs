@@ -7,6 +7,7 @@ struct Pic { choice: Choice, bytes: Option<Vec<u8>>, size: String }
 pub struct Editing { pub id: u32, pub tab: usize, pics: Vec<Pic>, rows: Rc<VecModel<Value>>, round: u32, matches: Vec<(u32, String)> }
 const TABS: [Kind; 3] = [Kind::Back, Kind::Cover, Kind::Logo];
 pub const MUSIC: usize = 3;
+pub const GAME: usize = 4;
 
 /// Which look at the pop-up this is. Downloads for an earlier one stop, so they do not hold up the next.
 static ROUND: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -20,13 +21,20 @@ impl App {
     pub fn at(&self, id: u32) -> Option<usize> { self.lib.games.iter().position(|g| g.id == id) }
 
     /// Finds pictures for every game that was never looked up, a few at a time.
-    pub fn fetch_missing(&mut self) {
+    pub fn fetch_missing(&mut self) { self.fetch(false) }
+    /// `all`: also the pictures there are, except the player's own.
+    pub fn fetch_again(&mut self, all: bool) {
+        for g in &mut self.lib.games { g.looked_up = false }
+        self.fetch(all)
+    }
+    fn fetch(&mut self, all: bool) {
         if !self.keep { return }
+        let first = self.s.grid_first;
         for g in self.lib.games.iter().filter(|g| !g.looked_up).cloned() {
             if !self.fetching.insert(g.id) { continue }
             let _ = self.net.send(Box::new(move || {
                 let key = art::grid_key();
-                let f = art::fetch(&g, key.as_deref());
+                let f = art::fetch(&g, key.as_deref(), first, all);
                 later(move |a| a.fetched(g.id, g.steam, f));
             }));
         }
@@ -63,8 +71,8 @@ impl App {
         (self.edit.id, self.edit.matches) = (g.id, vec![]);
         self.set("edit-title", Value::String(format!("Edit {}", g.name).into()));
         let (name, lost) = (g.name.clone(), g.steam.is_none());
-        self.edit_tab(0);
         self.open_popup("edit", at);
+        self.edit_tab(0);
         if lost { self.find_on_steam(&name) }
     }
     pub fn edit_tab(&mut self, tab: usize) {
@@ -74,7 +82,7 @@ impl App {
         self.edit.round = next_round();
         self.edit.pics.clear();
         self.edit.rows.set_vec(vec![]);
-        let Some(&k) = TABS.get(tab) else { self.dress_edit(); return self.songs_tab() };
+        let Some(&k) = TABS.get(tab) else { self.dress_edit(); return if tab == GAME { self.fresh_lines() } else { self.songs_tab() } };
         let (g, round) = (self.lib.games[i].clone(), self.edit.round);
         // the one in use is there at once, also without internet
         if let Some(bytes) = self.files(i).path(k).and_then(|p| std::fs::read(p).ok()) {
@@ -214,7 +222,7 @@ impl App {
     pub fn dress_edit(&self) {
         self.set("pics", Value::Model(ModelRc::from(self.edit.rows.clone())));
         self.set("edit-tab", num(self.edit.tab as f32));
-        self.set("edit-note", Value::String(if self.edit.tab == MUSIC { "Search YouTube, listen, and choose the one to download." } else { "The size under each picture is its real size." }.into()));
+        self.set("edit-note", Value::String(if self.edit.tab == GAME { "Every change is kept at once." } else if self.edit.tab == MUSIC { "Search YouTube, listen, and choose the one to download." } else { "The size under each picture is its real size." }.into()));
         self.set("steam-matches", add::texts(self.edit.matches.iter().map(|m| m.1.clone())));
         let page = self.at(self.edit.id).and_then(|i| self.lib.games[i].steam).map_or("Not matched with a game on Steam".into(), |id| format!("Steam game {id}"));
         self.set("steam-page", Value::String(page.into()));

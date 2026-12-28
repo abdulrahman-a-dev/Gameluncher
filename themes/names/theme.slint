@@ -48,7 +48,7 @@ component Name inherits Rectangle {
         }
         Text {
             x: label.x; y: line-high - 3px;
-            text: game.line; font-size: 16px; color: #12181d; line-height-factor: 1.4 / Look.natural;
+            visible: App.hours; text: game.line; font-size: 16px; color: #12181d; line-height-factor: 1.4 / Look.natural;
             opacity: on ? 1 : 0;
             animate opacity { duration: Move.f(App.fast ? 100ms : 300ms); easing: Move.css; }
         }
@@ -75,7 +75,7 @@ export component Theme inherits Window {
     // read by the launcher to work out where every name is
     out property <length> list-from: 104px;
     out property <length> list-end: root.height * 0.4;
-    out property <length> list-open: 28px;   // the hours below the selected name
+    out property <length> list-open: App.hours ? 28px : 0px;   // the hours below the selected name
     out property <duration> list-time: 300ms;
     out property <duration> list-fast: 100ms;
     out property <length> bar-width: App.full ? 0px : bar.x + bar.preferred-width;

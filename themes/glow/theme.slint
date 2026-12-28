@@ -74,17 +74,17 @@ component Cover {
             transform-scale: big;
             transform-origin: { x: self.width / 2, y: App.rim-margin + high * (spill ? 0.85 : 0.5) };
         }
-        if game.favorite: Star { x: 0px; y: high + (App.full ? 31px : 17px); full: true; ink: #eef0f3; }
+        if game.favorite && App.names: Star { x: 0px; y: high + (App.full ? 31px : 17px); full: true; ink: #eef0f3; }
         Text {
             property <length> room: game.favorite ? 18px : 0px;
             x: room; y: high + (App.full ? 26px : 14px);
             width: parent.width - room;
-            text: game.name; color: #eef0f3; overflow: elide;
+            visible: App.names; text: game.name; color: #eef0f3; overflow: elide;
             font-size: App.full ? 19px : 15px; font-weight: 600;
         }
         Text {
-            y: high + (App.full ? 52.6px : 35px);
-            width: 100%;
+            y: high + (App.full ? 52.6px : 35px) - (App.names ? 0px : App.full ? 26.6px : 21px);
+            width: 100%; visible: App.hours;
             text: game.line; color: #a3aab4; overflow: elide;
             font-size: App.full ? 16px : 13.5px;
         }
@@ -108,25 +108,26 @@ export component Theme inherits Window {
     // an open game takes the right side; the covers and the bar make room
     property <bool> beside: App.open && !App.full;
     property <length> room: self.width - 48px - (beside ? 470px : 48px);
-    out property <int> columns: App.full ? 1 : Math.max(1, Math.floor((room + 22px) / 194px));
-    property <int> cols: Math.max(1, Math.floor((room + 22px) / 194px));
+    out property <int> columns: App.full ? 1 : Math.max(1, Math.floor((room + 22px) / (App.cover-size + 22px)));
+    property <int> cols: Math.max(1, Math.floor((room + 22px) / (App.cover-size + 22px)));
     property <length> cover: (room - (cols - 1) * 22px) / cols;
-    property <length> line-step: cover * 1.5 + 83.9px;
+    property <length> line-step: cover * 1.5 + 30px + (App.names || App.hours ? 11.9px : 0px) + (App.names ? 21px : 0px) + (App.hours ? 21px : 0px);
+    property <length> row-high: App.row-size * 1.5 + 75px;
 
     public pure function place(slot: int) -> Place {
         if App.full {
-            return { x: 64px + slot * 236px, y: root.height - 482px, w: 210px, h: 390px };
+            return { x: 64px + slot * (App.row-size + 26px), y: root.height - row-high - 92px, w: App.row-size, h: row-high };
         }
         return { x: 48px + Math.mod(slot, cols) * (cover + 22px), y: 64px + Math.floor(slot / cols) * line-step, w: cover, h: line-step - 30px };
     }
     // for the camera: how long the list is, and in which direction it scrolls
     public pure function extent() -> Place {
-        if App.full { return { x: 0px, y: 0px, w: 128px + App.count * 236px - 26px, h: 0px }; }
+        if App.full { return { x: 0px, y: 0px, w: 128px + App.count * (App.row-size + 26px) - 26px, h: 0px }; }
         return { x: 0px, y: 0px, w: 0px, h: 64px + Math.ceil(App.count / cols) * line-step - 30px + 130px };
     }
 
     Backdrop {}
-    Rectangle { background: App.full ? @linear-gradient(180deg, #0d0f1200 20%, #0d0f12e6 72%) : #0d0f12b8; }
+    Rectangle { background: App.full ? @linear-gradient(180deg, #0d0f1200 20%, #0d0f12e6 72%) : #0d0f12.with-alpha(App.dark); }
     TouchArea { scroll-event(e) => { App.wheel(e.delta-y); return EventResult.accept; } }
 
     Rectangle {

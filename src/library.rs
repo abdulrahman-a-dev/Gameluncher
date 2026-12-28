@@ -25,6 +25,7 @@ pub struct Game {
     pub hidden: bool,
     pub no_trailer: bool,
     pub no_music: bool,
+    pub collections: Vec<String>,
     /// The song that was chosen for it: its id on YouTube, and its title.
     pub music: Option<(String, String)>,
     /// Pictures were looked for, and everything that exists was reached.
@@ -58,12 +59,13 @@ impl Library {
         }).collect()
     }
     /// The games to show, in order, as places in `games`.
-    pub fn list(&self, query: &str, show: Show, sort: Sort) -> Vec<usize> {
+    /// `within`: only this collection, or "" for all.
+    pub fn list(&self, query: &str, show: Show, within: &str, sort: Sort) -> Vec<usize> {
         let q = norm(query);
         let mut l: Vec<usize> = (0..self.games.len()).filter(|&i| {
             let g = &self.games[i];
             let on = match show { Show::All => !g.hidden, Show::Favorites => g.favorite && !g.hidden, Show::Hidden => g.hidden };
-            on && norm(&g.name).contains(&q)
+            on && (within.is_empty() || g.collections.iter().any(|c| c == within)) && norm(&g.name).contains(&q)
         }).collect();
         l.sort_by_cached_key(|&i| {
             let g = &self.games[i];
@@ -71,6 +73,13 @@ impl Library {
             (match sort { Sort::Played => -g.played.max(g.added), Sort::Name => 0, Sort::Playtime => -(g.seconds as i64) }, g.name.to_lowercase())
         });
         l
+    }
+    /// Every collection that has a game in it.
+    pub fn collections(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.games.iter().flat_map(|g| g.collections.clone()).collect();
+        v.sort_by_key(|c| c.to_lowercase());
+        v.dedup();
+        v
     }
 }
 impl Game {
@@ -114,7 +123,7 @@ mod tests {
         let mut l = Library::default();
         for (i, n) in ["Elden Ring", "Core Keeper", "Baldur's Gate 3"].iter().enumerate() { l.add(&found(n, n), Some((*n).into()), i as i64); }
         l.games[0].played = 50; l.games[1].seconds = 9; l.games[1].favorite = true;
-        let names = |l: &Library, q, show, sort| l.list(q, show, sort).iter().map(|&i| l.games[i].name[..4].to_string()).collect::<Vec<_>>();
+        let names = |l: &Library, q, show, sort| l.list(q, show, "", sort).iter().map(|&i| l.games[i].name[..4].to_string()).collect::<Vec<_>>();
         assert_eq!(names(&l, "", Show::All, Sort::Played), ["Elde", "Bald", "Core"]);
         assert_eq!(names(&l, "", Show::All, Sort::Name), ["Bald", "Core", "Elde"]);
         assert_eq!(names(&l, "", Show::All, Sort::Playtime), ["Core", "Bald", "Elde"]);
@@ -123,6 +132,8 @@ mod tests {
         assert_eq!(names(&l, "", Show::Hidden, Sort::Name), ["Bald"]);
         assert_eq!(names(&l, "", Show::Favorites, Sort::Name), ["Core"]);
         assert_eq!(names(&l, "gate", Show::All, Sort::Name), [""; 0]);
+        l.games[0].collections = vec!["Hard".into(), "RPG".into()]; l.games[1].collections = vec!["Hard".into()];
+        assert_eq!((l.collections(), l.list("", Show::All, "Hard", Sort::Name), l.list("elden", Show::All, "RPG", Sort::Name)), (vec!["Hard".to_string(), "RPG".into()], vec![1, 0], vec![0]));
     }
     #[test]
     fn only_new_games_are_offered() {

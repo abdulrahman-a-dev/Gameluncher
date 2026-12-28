@@ -12,12 +12,16 @@ mod play;
 mod playnite;
 mod programs;
 mod scan;
+mod shell;
 mod trailer;
 mod video;
 
 fn main() {
     let arg = |s: &str| std::env::args().any(|a| a == s);
-    if let Some(id) = std::env::args().skip_while(|a| a != "--watch").nth(1).and_then(|i| i.parse().ok()) { return play::watch(id, !arg("--alone")) }
+    let after = |s: &str| std::env::args().skip_while(|a| a != s).nth(1).and_then(|i| i.parse().ok());
+    if let Some(id) = after("--after") { shell::wait_for(id) }
+    // from the launcher itself, or from the taskbar's list of games
+    if let Some(id) = after("--watch").or_else(|| after("--play")) { return play::watch(id, !arg("--alone")) }
     let sample = arg("--proof") || arg("--sample"); // made-up games, nothing is saved
     if !sample && !data::only_copy(app::come_forward) { return }
     data::start_log();

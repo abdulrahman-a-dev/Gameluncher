@@ -1,5 +1,5 @@
 //! The launcher itself: one window, the games in it, and everything that moves by the app's own clock.
-use crate::{art::{self, Kind}, data::{self, Place, Settings}, library::{self, Library, Show, Sort}, gfx::{self, Effect, Gfx}, motion::{Camera, EASE, Held, bezier}, video::{Cmd, Player}};
+use crate::{art::{self, Kind}, data::{self, Place, Settings}, shell, library::{self, Library, Show, Sort}, gfx::{self, Effect, Gfx}, motion::{Camera, EASE, Held, bezier}, video::{Cmd, Player}};
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel, wgpu_30::wgpu};
 use slint_interpreter::{Compiler, ComponentDefinition, ComponentInstance, Struct, Value};
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, time::Instant};
@@ -7,20 +7,23 @@ use slint::winit_030::WinitWindowAccessor;
 
 mod add;
 mod edit;
+mod game;
 mod input;
+mod keys;
 mod launch;
 mod page;
 mod proof;
 mod settings;
 mod songs;
+mod themes;
 use {page::Cut, proof::Script};
 
 pub type R<T> = Result<T, Box<dyn std::error::Error>>;
 type Jobs = std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>;
 
 /// theme.json: what the launcher has to know before the theme itself runs.
-#[derive(serde::Deserialize, Clone, Debug)]
-struct Info { name: String, #[serde(default)] normal: Option<Shape>, #[serde(default)] full: Option<Shape>, #[serde(default)] list: List }
+#[derive(serde::Deserialize, Clone, Debug, Default)]
+pub struct Info { name: String, #[serde(default)] maker: String, #[serde(default)] version: String, #[serde(default)] normal: Option<Shape>, #[serde(default)] full: Option<Shape>, #[serde(default)] list: List }
 #[derive(serde::Deserialize, Clone, Copy, Debug)]
 struct Shape { opens: Opens, back: Back }
 /// How a game opens: a panel at the side, a pop-up from the bottom, filling the window, or always there behind the list.
@@ -34,10 +37,10 @@ enum Back { Soft, Sharp }
 #[derive(serde::Deserialize, Clone, Copy, PartialEq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 enum List { #[default] Grid, Strips, Lines }
-struct Look { info: Info, def: ComponentDefinition }
+pub struct Look { info: Info, def: ComponentDefinition }
 
 /// What the screen needs to know about a game. Same place in the list as in `lib.games`.
-struct Tile { slot: usize, shown: bool, rim: Option<wgpu::Texture>, tall: Option<wgpu::Texture>, glow: [f32; 3], open: f32, from: f32,
+struct Tile { slot: usize, shown: bool, rim: Option<wgpu::Texture>, /** of the cover */ hue: f32, tall: Option<wgpu::Texture>, glow: [f32; 3], open: f32, from: f32,
     /// Along a list of strips or lines: where it is drawn, how long, and how far that still is from its new place after a search.
     at: f32, long: f32, off: [f32; 2], /** what a line says about itself */ high: f32, wide: f32 }
 
@@ -47,7 +50,13 @@ enum Art { Cover { cover: wgpu::Texture, bloom: wgpu::Texture, rim: wgpu::Textur
 struct App {
     s: Settings, keep: bool, /** a test window outside the screen */ driven: bool,
     g: Rc<Gfx>, inst: ComponentInstance, looks: HashMap<String, Look>,
-    theme: String, full: bool,
+    theme: String, full: bool, themes: std::collections::BTreeMap<String, themes::Theme>,
+    /// Nothing moves, only short fades. How sharp the covers are made. The window is only an icon beside the clock.
+    calm: bool, sharp: f32, away: bool,
+    /// Only this collection is shown, or "" for all.
+    within: String,
+    /// In Settings: the answer that is asked twice, the action that waits for its key, and the space used.
+    sure: Option<(usize, usize)>, catching: Option<(usize, bool)>, used: String,
     lib: Library, games: Vec<Tile>, show: Show, add: add::Adding, edit: edit::Editing, fetching: std::collections::HashSet<u32>, popup: &'static str, popup_on: bool, said: u32, fresh_until: f64,
     rows: Rc<VecModel<Value>>, slices: Rc<VecModel<Value>>,
     sel: usize, query: String, count: usize,
@@ -78,7 +87,7 @@ fn img(t: &wgpu::Texture) -> Value { Value::Image(Image::try_from(t.clone()).exp
 fn color([r, g, b]: [f32; 3]) -> Value { Value::Brush(slint::Color::from_rgb_f32(r, g, b).into()) }
 fn num(v: f32) -> Value { Value::Number(v as f64) }
 fn root() -> PathBuf {
-    // shortcut: finds themes/ and mockups/ next to the project; step 1 gives the app its real folders
+    // beside the program once installed, at the top of the project while building
     let mut p = std::env::current_exe().unwrap_or_default();
     while p.pop() { if p.join("themes").is_dir() { return p } }
     ".".into()
@@ -136,8 +145,9 @@ impl App {
         self.set("lit-now", num(self.lit_now as f32));
         // slices: everything starts from where it is at this moment
         for g in &mut self.games { g.from = g.open }
-        (self.slice_at, self.slice_time) = (now, if self.list() == List::Grid { 0.5 } else { self.prop(if self.fast { "list-fast" } else { "list-time" }) / 1000. });
+        (self.slice_at, self.slice_time) = (now, if self.list() == List::Grid { 0.5 } else { self.prop(if self.fast { "list-fast" } else { "list-time" }) / 1000. / self.pace() });
         self.slice_curve = if self.fast { [0.3, 0.6, 0.4, 1.] } else { EASE };
+        if self.first_frame.is_some() { self.feel(0) }
         self.back();
         for d in [1, -1, 2, 3] { if let Some(n) = self.neighbor(d) { self.fetch_back((n, self.cut())) } }
         if !self.fast { self.ready_page() }
@@ -149,17 +159,17 @@ impl App {
     fn fetch_back(&mut self, key: (usize, Cut)) {
         if self.backs.contains_key(&key) || self.asked.contains(&key) { return }
         self.asked.push(key);
-        let (d, q, files, id, (sw, sh)) = (self.g.device.clone(), self.g.queue.clone(), self.files(key.0), self.lib.games[key.0].id, self.screen);
+        let (d, q, files, id, (sw, sh), blur) = (self.g.device.clone(), self.g.queue.clone(), self.files(key.0), self.lib.games[key.0].id, self.screen, self.s.blur as f32);
         let _ = self.work.send(Box::new(move || {
-            let kept = files.made(&match key.1 { Cut::Soft => "soft.png".into(), Cut::Panel => "panel.jpg".into(), Cut::Full => format!("full-{sw}x{sh}.jpg"), Cut::Wide => format!("wide-{sw}x{sh}.jpg") });
+            let kept = files.made(&match key.1 { Cut::Soft if blur == 50. => "soft.png".into(), Cut::Soft => format!("soft-{blur}.png"), Cut::Panel => "panel.jpg".into(), Cut::Full => format!("full-{sw}x{sh}.jpg"), Cut::Wide => format!("wide-{sw}x{sh}.jpg") });
             let p = gfx::open(&kept).unwrap_or_else(|| {
                 let hero = files.open(Kind::Back);
                 // cut to the shape it is shown in, never larger than the picture really is
                 let to = |h: &image::RgbaImage, w: u32, high: u32| { let k = (h.height() as f32 / high as f32).min(h.width() as f32 / w as f32).min(1.); gfx::fill(h, (w as f32 * k) as u32, (high as f32 * k) as u32) };
                 // without a background the cover's colors stand in: blurred, because enlarging it sharp would look bad
                 let p = match (&hero, key.1) {
-                    (Some(h), Cut::Soft) => gfx::blurred_stage(h), (Some(h), Cut::Full) => to(h, sw, sh), (Some(h), Cut::Wide) => to(h, sw, sh * 6 / 10), (Some(h), Cut::Panel) => to(h, 840, 600),
-                    (None, _) => gfx::blurred_stage(&files.cover("")),
+                    (Some(h), Cut::Soft) => gfx::blurred_stage(h, blur), (Some(h), Cut::Full) => to(h, sw, sh), (Some(h), Cut::Wide) => to(h, sw, sh * 6 / 10), (Some(h), Cut::Panel) => to(h, 840, 600),
+                    (None, _) => gfx::blurred_stage(&files.cover(""), 50.),
                 };
                 let _ = std::fs::create_dir_all(kept.parent().unwrap());
                 if key.1 == Cut::Soft { let _ = p.save(&kept); }
@@ -185,11 +195,11 @@ impl App {
             Art::Cover { cover, bloom, rim, hue } => {
                 self.games[i].glow = gfx::hsl(hue, 0.95, 0.65);
                 self.games[i].rim = Some(rim);
+                self.games[i].hue = hue;
+                self.paint(i);
                 self.row(i, |s| {
                     s.set_field("cover".into(), img(&cover));
                     s.set_field("bloom".into(), img(&bloom));
-                    s.set_field("accent".into(), color(gfx::hsl(hue, 0.72, 0.74)));
-                    s.set_field("accent-deep".into(), color(gfx::hsl(hue, 0.62, 0.30)));
                     s.set_field("glow".into(), color(gfx::hsl(hue, 0.70, 0.45)));
                 });
                 self.waiting = self.waiting.saturating_sub(1);
@@ -218,6 +228,50 @@ impl App {
         self.inst.window().request_redraw();
     }
 
+    /// The accent color of a game: from its cover, or the one chosen for all.
+    fn paint(&self, i: usize) {
+        let hue = if self.s.accent < 0 { self.games[i].hue } else { self.s.accent as f32 };
+        self.row(i, |s| { s.set_field("accent".into(), color(gfx::hsl(hue, 0.72, 0.74))); s.set_field("accent-deep".into(), color(gfx::hsl(hue, 0.62, 0.30))) });
+    }
+    /// How much faster than the mockup everything moves.
+    fn pace(&self) -> f32 { if self.calm { 1000. } else { self.s.speed as f32 } }
+    fn stiff(&self) -> f32 { Camera::W * [0.65, 1., 1.6][self.s.camera.min(2) as usize] * self.s.speed as f32 }
+    /// A small sound and a push in the controller, if wanted. 0: moved, 1: opened.
+    fn feel(&self, n: usize) {
+        if self.s.clicks { shell::sound(n) }
+        if n == 1 && self.s.rumble && self.pad { input::rumble() }
+    }
+    /// How many times larger than for the mockup's sizes a cover has to be made to stay sharp.
+    fn sharpness(&self) -> f32 { ((self.s.row / 210.).max(self.s.cover / 172.) as f32 * self.inst.window().scale_factor()).clamp(1., 2.5) }
+    fn make_rims(&mut self) {
+        let (r, k) = (self.s.row as f32, 1.12 * self.inst.window().scale_factor());
+        self.rims = std::array::from_fn(|_| gfx::texture(&self.g.device, ((r + 128.) * k) as u32, ((r * 1.5 + 128.) * k) as u32));
+        self.set("rims", Value::Model(ModelRc::new(VecModel::from(self.rims.iter().map(img).collect::<Vec<_>>()))));
+    }
+    /// Windows' scaling times the size chosen in Settings.
+    fn rescale(&self) {
+        // Slint calls back while it does this, so the launcher must be free
+        slint::Timer::single_shot(Default::default(), || {
+            let Some((inst, size)) = app(|a| (a.inst.clone_strong(), a.s.size as f32)) else { return };
+            let w = inst.window();
+            let Some(k) = w.with_winit_window(|w| w.scale_factor() as f32 * size) else { return };
+            if (w.scale_factor() - k).abs() > 0.001 {
+                w.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: k });
+                w.dispatch_event(slint::platform::WindowEvent::Resized { size: w.size().to_logical(k) });
+            }
+            app(|a| if a.sharp != a.sharpness() { a.sharp = a.sharpness(); a.make_rims(); for i in 0..a.games.len() { a.load_art(i) } a.inst.window().request_redraw() });
+        });
+    }
+    /// The settings themes and movements read.
+    fn dress_looks(&mut self) {
+        self.calm = self.s.calm.unwrap_or_else(shell::calm);
+        (self.held.after, self.held.every) = (self.s.repeat_after, self.s.repeat_every);
+        for (n, v) in [("speed", self.s.speed), ("cover-size", self.s.cover), ("row-size", self.s.row), ("dark", self.s.dark)] { self.set(n, num(v as f32)) }
+        for (n, v) in [("calm", self.calm), ("names", self.s.names), ("hours", self.s.hours)] { self.set(n, Value::Bool(v)) }
+        self.set("edge", num(self.s.edge as f32));
+        self.dress_pads();
+    }
+
     fn search(&mut self, q: &str) {
         self.query = q.into();
         self.set("query", Value::String(q.into()));
@@ -226,7 +280,7 @@ impl App {
     }
     /// Search, sort, filter or library changed: every game glides, fades or comes back from where it is.
     fn relist(&mut self) {
-        let list = self.lib.list(&self.query, self.show, self.s.sort);
+        let list = self.lib.list(&self.query, self.show, &self.within, self.s.sort);
         let mut slots = vec![None; self.games.len()];
         for (n, &i) in list.iter().enumerate() { slots[i] = Some(n) }
         let mut changed = vec![];
@@ -239,7 +293,7 @@ impl App {
         }
         self.count = list.len();
         self.set("glide", num(520.));
-        self.glide_until = self.now() + 0.6;
+        self.glide_until = self.now() + 0.6 / self.pace() as f64;
         (self.slide_at, self.slide_new) = (self.now(), true);
         self.widen_list();
         for (i, slot, shown, jump) in changed {
@@ -283,17 +337,17 @@ impl App {
             ("slot".into(), num(i as f32)), ("shown".into(), Value::Bool(true)), ("jump".into(), Value::Bool(false)), ("fresh".into(), Value::Bool(fresh)),
         ])));
         self.slices.push(Value::Struct(Struct::from_iter([("x".into(), num(0.)), ("w".into(), num(58.))])));
-        self.games.push(Tile { slot: i, shown: true, rim: None, tall: None, glow: [1.; 3], open: 0., from: 0., at: 0., long: 0., off: [0.; 2], high: 60., wide: 0. });
-        if fresh { self.fresh_until = self.now() + 1. }
+        self.games.push(Tile { slot: i, shown: true, rim: None, hue: 0., tall: None, glow: [1.; 3], open: 0., from: 0., at: 0., long: 0., off: [0.; 2], high: 60., wide: 0. });
+        if fresh { self.fresh_until = self.now() + 1. / self.s.speed }
         self.load_art(i);
     }
     fn load_art(&mut self, i: usize) {
         self.waiting += 1;
-        let (d, q, files, id, name, spill) = (self.g.device.clone(), self.g.queue.clone(), self.files(i), self.lib.games[i].id, self.lib.games[i].name.clone(), self.s.edge > 0);
+        let (d, q, files, id, name, spill, k) = (self.g.device.clone(), self.g.queue.clone(), self.files(i), self.lib.games[i].id, self.lib.games[i].name.clone(), self.s.edge > 0, self.sharp);
         let _ = self.work.send(Box::new(move || {
             let c = files.cover(&name);
             send(id, Art::Cover {
-                cover: gfx::upload(&d, &q, gfx::fill(&c, 236, 354)), bloom: gfx::upload(&d, &q, gfx::bloom(&c, spill)),
+                cover: gfx::upload(&d, &q, gfx::fill(&c, (236. * k) as u32, (354. * k) as u32)), bloom: gfx::upload(&d, &q, gfx::bloom(&c, spill)),
                 rim: gfx::upload(&d, &q, gfx::rim_colors(&c)), hue: gfx::hue(&c),
             });
             send(id, Art::Icon(gfx::upload(&d, &q, files.open(Kind::Icon).map_or_else(|| gfx::fill(&c, 160, 160), |i| gfx::inside(&i, 160, 160)))));
@@ -309,8 +363,11 @@ impl App {
         self.held.clear();
         self.remember();
         if self.popup != "settings" { self.focus("") }
-        let theme = if self.looks.contains_key(theme) { theme } else { "glow" }.to_string();
+        let theme = if self.ready(theme) { theme } else { "glow" }.to_string();
+        if !self.ready(&theme) { return Err("Glow itself does not work".into()) }
         if theme != self.theme { self.inst = make(&self.looks[&theme].def, Some(&self.inst))?; self.theme = theme }
+        // each theme takes about 30 MB: only the ones in use stay
+        if self.keep { self.looks.retain(|k, _| *k == self.theme || *k == self.s.theme_normal || *k == self.s.theme_full) }
         self.full = full;
         self.dress();
         if !self.driven { self.inst.window().set_fullscreen(full) }
@@ -349,7 +406,9 @@ impl App {
         if self.keep && let Err(e) = data::save(&data::dir().join("settings.json"), &self.s) { data::log(&format!("could not save the settings: {e}")) }
     }
     /// Give a fresh theme everything it needs.
-    fn dress(&self) {
+    fn dress(&mut self) {
+        self.dress_looks();
+        self.dress_collections();
         self.set("games", Value::Model(ModelRc::from(self.rows.clone())));
         self.set("slices", Value::Model(ModelRc::from(self.slices.clone())));
         self.set("rims", Value::Model(ModelRc::new(VecModel::from(self.rims.iter().map(img).collect::<Vec<_>>()))));
@@ -364,7 +423,6 @@ impl App {
         self.set("list-wide", num(self.list_wide));
         self.set("focus", Value::String(self.focus.as_str().into()));
         self.set("by-keys", Value::Bool(self.by_keys));
-        self.set("buttons", num(self.sony as i32 as f32));
         self.dress_settings();
         self.dress_add();
         self.dress_edit();
@@ -377,7 +435,7 @@ impl App {
         let now = self.now();
         let dt = (now - self.last).clamp(0., 0.05) as f32;
         self.last = now;
-        if self.first_frame.is_none() { self.first_frame = Some(now) }
+        if self.first_frame.is_none() { self.first_frame = Some(now); self.rescale() }
         if self.unglide > 0 { self.unglide -= 1; if self.unglide == 0 {
             for i in 0..self.games.len() { if let Some(Value::Struct(s)) = self.rows.row_data(i) { if matches!(s.get_field("jump"), Some(Value::Bool(true))) { self.row(i, |s| s.set_field("jump".into(), Value::Bool(false))) } } }
         } }
@@ -395,13 +453,14 @@ impl App {
         let mut moving = self.held.active() || self.fast || self.unglide > 0 || self.script.is_some() || self.wait_hover.is_some() || self.want > 0 || self.glide_until > 0.;
         let (w, h) = self.size();
         let t = (now - self.picked_at) as f32;
+        let stiff = self.stiff();
 
         let (mut from, mut size, mut view) = (0., 0., w);
         let content;
         let lines = self.list() == List::Lines;
         if self.list() != List::Grid {
             let p = bezier(self.slice_curve, ((now - self.slice_at) as f32) / self.slice_time);
-            let slide = 1. - bezier(EASE, (now - self.slide_at) as f32 / 0.52);
+            let slide = 1. - bezier(EASE, (now - self.slide_at) as f32 * self.pace() / 0.52);
             let (gap, grown, n) = (self.prop("list-gap"), self.prop("list-open"), self.count.max(1) as f32);
             let thin = ((w - grown - gap * (n - 1.)) / (n - 1.).max(1.)).max(self.prop("list-min"));
             let mut order: Vec<usize> = (0..self.games.len()).filter(|&i| self.games[i].shown).collect();
@@ -435,7 +494,8 @@ impl App {
         if self.following { self.camera.aim(from, size, view, content) }
         if self.following || self.wheel || self.camera.pos > max {
             self.camera.target = self.camera.target.clamp(0., max);
-            let going = self.camera.step(dt, max);
+            if self.calm { (self.camera.pos, self.camera.speed) = (self.camera.target, 0.) }
+            let going = self.camera.step(dt, max, stiff);
             self.set("camera", num(self.camera.pos));
             if !going && t > 0.7 { self.following = false; self.wheel = false }
             moving = true;
@@ -443,6 +503,8 @@ impl App {
 
         if self.full && self.list() == List::Grid {
             // the light, second by second (section 5 of the spec)
+            let (real, t) = (t, t * self.pace());
+            let (r, orbit) = (self.s.row as f32, self.s.orbit && !self.calm);
             let k = |a: f32, b: f32| if self.quick { b } else { a };
             let b = t / k(0.9, 0.18);
             let (size, light) = if b < 0.55 { let e = bezier(EASE, b / 0.55); (0.8 + 0.32 * e, e) } else { let e = bezier(EASE, (b - 0.55) / 0.45); (1.12 - 0.08 * e, 1. - 0.2 * e) };
@@ -453,11 +515,11 @@ impl App {
                 let after = k(0.8, 0.2);
                 let s = t / k(1., 0.24);
                 self.g.draw(&self.rims[self.lit_now], rim, Effect {
-                    size: [210. + 128., 315. + 128.], cover: [210., 315.],
+                    size: [r + 128., r * 1.5 + 128.], cover: [r, r * 1.5],
                     race: if line { 181. * bezier([0.62, 0.02, 0.18, 1.], t / k(0.68, 0.16)) } else { -20. },
                     sparks: if line { 1. - ((s - 0.66) / 0.34).clamp(0., 1.) } else { 0. },
-                    orbit: 20. + 360. * ((t - after).max(0.) / 5.5).fract(),
-                    orbit_light: if line { 0.85 } else { 0. } * bezier([0.25, 0.1, 0.25, 1.], (t - after) / k(0.6, 0.2)),
+                    orbit: 20. + 360. * ((real - after).max(0.) / 5.5).fract(),
+                    orbit_light: if line && orbit { 0.85 } else { 0. } * bezier([0.25, 0.1, 0.25, 1.], (t - after) / k(0.6, 0.2)),
                     glow: { let [r, g, b] = self.games[self.sel].glow; [r, g, b, 1.] },
                     // off like in the mockup, where the cover hides it
                     sheen: if self.s.shine { -0.7 + 1.4 * bezier([0.4, 0., 0.2, 1.], (t - k(0.12, 0.)) / k(0.85, 0.22)) } else { -0.7 },
@@ -511,6 +573,7 @@ fn make(def: &ComponentDefinition, old: Option<&ComponentInstance>) -> R<Compone
     on("mute", Box::new(|_| { app(|a| a.mute()); Value::Void }))?;
     on("play", Box::new(|_| Value::Void))?;
     on("wheel", Box::new(move |v| { let d = int(v); app(|a| { a.following = false; a.wheel = true; a.camera.target -= d * 1.6; a.inst.window().request_redraw() }); Value::Void }))?;
+    on("show-collection", Box::new(move |v| { let n = int(v) as usize; app(|a| a.within(n)); Value::Void }))?;
     on("sort-by", Box::new(move |v| { let n = int(v) as i32; app(|a| a.sort(n)); Value::Void }))?;
     on("action", Box::new(|v| { if let Some(Value::String(what)) = v.first() { let at = [v.get(1), v.get(2)].map(|x| match x { Some(Value::Number(n)) => *n as f32, _ => 0. }); app(|a| a.action(what, at)); } Value::Void }))?;
     on("folder", Box::new(move |v| { let i = int(v) as usize; app(|a| a.folder_row(i)); Value::Void }))?;
@@ -534,27 +597,6 @@ fn arrow(t: &str) -> Option<i8> {
     [LeftArrow, RightArrow, UpArrow, DownArrow].into_iter().position(|k| t.starts_with(char::from(k))).map(|d| d as i8)
 }
 
-fn theme(dir: &std::path::Path) -> Result<Look, String> {
-    let info = std::fs::read(dir.join("theme.json")).map_err(|e| format!("theme.json: {e}"))?;
-    let info: Info = serde_json::from_slice(&info).map_err(|e| format!("theme.json: {e}"))?;
-    let mut c = Compiler::new();
-    c.set_library_paths(HashMap::from([("launcher".into(), root().join("themes/shared"))]));
-    c.set_edition((1, 19));
-    let r = wait(c.build_from_path(dir.join("theme.slint")));
-    let text = r.diagnostics().map(|d| d.to_string()).collect::<Vec<_>>().join("\n");
-    if r.has_errors() { return Err(text) }
-    if !text.is_empty() { data::log(&text) }
-    // made ready for another thread, it leaves the compiler's own notes behind: 17 MB a theme
-    let r = slint_interpreter::CompilationResult::from(r.into_send());
-    Ok(Look { info, def: r.component("Theme").ok_or("theme.slint must export `Theme`")? })
-}
-/// Every folder with a theme in it.
-fn themes() -> Vec<(String, PathBuf)> {
-    let mut v: Vec<_> = std::fs::read_dir(root().join("themes")).into_iter().flatten().flatten().filter(|e| e.path().join("theme.json").exists()).map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).collect();
-    v.sort();
-    v
-}
-
 fn workers(n: usize) -> Jobs {
     let (work, jobs) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
     let jobs = std::sync::Arc::new(std::sync::Mutex::new(jobs));
@@ -574,15 +616,17 @@ pub fn run(settings: Option<Settings>) -> R<()> {
     // the graphics card takes as long to open as the themes take to read: both at once
     let card = std::thread::spawn(move || (Gfx::new(), start.elapsed().as_secs_f64()));
     let dir = root();
-    let mut looks = HashMap::new();
-    for (name, path) in themes() {
-        match theme(&path) {
-            Ok(l) => { looks.insert(name, l); }
-            Err(e) if name == "glow" => return Err(e.into()),
-            Err(e) => data::log(&format!("theme {name} is broken, using Glow instead:\n{e}")),
-        }
+    let full = match s.starts { 1 => false, 2 => true, _ => s.full };
+    let (mut themes, mut looks) = (themes::all(), HashMap::new());
+    // the measured run walks through all of them
+    let wanted: Vec<String> = if keep { vec![s.theme_normal.clone(), s.theme_full.clone()] } else { themes.keys().cloned().collect() };
+    for name in wanted {
+        if looks.contains_key(&name) { continue }
+        if let Some(t) = themes.get_mut(&name) { match themes::load(&t.dir) { Ok(l) => { looks.insert(name, l); } Err(e) => { data::log(&format!("theme {name} does not work, using Glow instead:\n{e}")); t.wrong = e } } }
     }
-    let themes = start.elapsed().as_secs_f64();
+    let mut first = if full { s.theme_full.clone() } else { s.theme_normal.clone() };
+    if !looks.contains_key(&first) { first = "glow".into(); if !looks.contains_key("glow") { looks.insert(first.clone(), themes::load(&dir.join("themes/glow"))?); } }
+    let read = start.elapsed().as_secs_f64();
     let (g, gpu) = card.join().map_err(|_| "the graphics card could not be opened")?;
     let g = Rc::new(g);
     slint::BackendSelector::new().backend_name("winit".into()).renderer_name("skia".into()).with_winit_custom_application_handler(proof::Awake)
@@ -590,7 +634,7 @@ pub fn run(settings: Option<Settings>) -> R<()> {
         .select()?;
     let (work, net) = (workers(4), workers(4));
 
-    let inst = make(&looks["glow"].def, None)?;
+    let inst = make(&looks[&first].def, None)?;
     match s.window.filter(on_a_screen) {
         Some(p) => {
             inst.window().set_position(slint::PhysicalPosition::new(p.x, p.y));
@@ -601,15 +645,14 @@ pub fn run(settings: Option<Settings>) -> R<()> {
     }
     let lib = match keep { true => data::load(&data::dir().join("library.json")), false => proof::sample(if arg("--sample") { 13 } else { 50 }) };
     let screen = unsafe { use windows::Win32::UI::WindowsAndMessaging::*; (GetSystemMetrics(SM_CXSCREEN).max(1280) as u32, GetSystemMetrics(SM_CYSCREEN).max(720) as u32) };
-    let k = 1.12;
-    let rims = std::array::from_fn(|_| gfx::texture(&g.device, (338. * k) as u32, (443. * k) as u32));
+    let rims = std::array::from_fn(|_| gfx::texture(&g.device, 1, 1));
     let trailers = std::fs::read_to_string(dir.join("mockups/art/trailers.js")).unwrap_or_default().lines()
         .filter_map(|l| { let mut p = l.split('"'); Some((p.nth(1)?.parse().ok()?, Some(p.nth(1)?.to_string()))) }).filter(|_| !keep).collect();
 
-    let (muted, full) = (s.muted, s.full);
+    let muted = s.muted;
     let sel = lib.games.iter().position(|x| x.name == s.selected).unwrap_or(0);
     let mut a = App {
-        s, keep, driven: arg("--drive"), g: g.clone(), inst, looks, theme: "glow".into(), full: false, lib, games: vec![], show: Show::All, add: Default::default(), edit: Default::default(), fetching: Default::default(), popup: "", popup_on: false, said: 0, fresh_until: 0., rows: Default::default(), slices: Default::default(), sel, query: String::new(), count: 0,
+        s, keep, driven: arg("--drive"), g: g.clone(), inst, looks, theme: first.clone(), full: false, themes, calm: false, sharp: 1., away: false, within: String::new(), sure: None, catching: None, used: String::new(), lib, games: vec![], show: Show::All, add: Default::default(), edit: Default::default(), fetching: Default::default(), popup: "", popup_on: false, said: 0, fresh_until: 0., rows: Default::default(), slices: Default::default(), sel, query: String::new(), count: 0,
         held: Held::default(), last_pick: -9., fast_until: 0., fast: false, camera: Camera::default(), following: false, wheel: false, mouse: (0., 0.), mouse_moved: false,
         picked_at: 0., quick: false, rims, lit: [-1; 3], lit_now: 0, slice_at: 0., slice_time: 0.55, slice_curve: EASE, slide_at: -9., slide_new: false, list_wide: 0., glide_until: 0., screen,
         page: Camera::default(), page_moves: false, page_b: false, page_shown: None, about_at: 0., about_id: None, about_rows: Default::default(), about_left: Default::default(), player_asked: false, closed_at: 0., launching: false,
@@ -619,18 +662,21 @@ pub fn run(settings: Option<Settings>) -> R<()> {
         script: arg("--proof").then(Script::default), first_frame: None, pictures_ready: None, waiting: 0,
     };
     for i in 0..a.lib.games.len() { a.tile(i, false) }
+    a.make_rims();
     a.dress();
     a.relist();
     a.unglide = 0;
     a.set("glide", num(0.));
     a.glide_until = 0.;
     a.select(sel);
-    if keep { a.look_for_games(); a.fetch_missing() }
+    if keep { if a.s.look_at_start || a.lib.games.is_empty() { a.look_for_games() } a.fetch_missing() }
     a.following = true;
     // the first look: the theme chosen for this mode
-    if full || a.s.theme_normal != "glow" { a.mode(full) }
+    if full || first != "glow" { a.mode(full) }
     a.played();
-    data::log(&format!("graphics card {gpu:.2} s, themes {:.2} s, ready to show after {:.2} s", themes, start.elapsed().as_secs_f64()));
+    a.jumps();
+    if keep && data::CRASHED.get() == Some(&true) { a.tell("The launcher crashed last time. Click here for the log.", "crash-log") }
+    data::log(&format!("graphics card {gpu:.2} s, themes {:.2} s, ready to show after {:.2} s", read, start.elapsed().as_secs_f64()));
     a.inst.window().set_rendering_notifier(|s, _| match s {
         slint::RenderingState::BeforeRendering => { input::go_on(); app(|a| { a.tick_script(); if let Some(s) = &mut a.script { s.begin() } a.frame() }); }
         slint::RenderingState::AfterRendering => { app(|a| { let g = a.g.clone(); if let Some(s) = &mut a.script { s.end(&g) } }); }
@@ -642,6 +688,7 @@ pub fn run(settings: Option<Settings>) -> R<()> {
         match e {
             RedrawRequested => { app(|a| { let g = a.g.clone(); if let Some(s) = &mut a.script { s.asked(&g) } }); }
             CursorMoved { position: p, .. } => { app(|a| a.mouse_at(p.x, p.y)); }
+            ScaleFactorChanged { .. } => { app(|a| a.rescale()); }
             Focused(on) => { app(|a| { a.awake = *on; if !on { a.held.clear() } a.asleep() }); }
             DroppedFile(p) => { let p = p.clone(); app(|a| a.dropped(p)); }
             _ => {}
@@ -649,10 +696,21 @@ pub fn run(settings: Option<Settings>) -> R<()> {
         slint::winit_030::EventResult::Propagate
     });
     let handle = a.inst.clone_strong();
+    a.inst.window().on_close_requested(|| {
+        // with an icon beside the clock the window only hides
+        if app(|a| { if !a.s.tray || a.driven { return false } a.away = true; a.inst.window().with_winit_window(|w| w.set_visible(false)); a.asleep(); a.save(); true }) != Some(true) { let _ = slint::quit_event_loop(); }
+        slint::CloseRequestResponse::KeepWindowShown
+    });
+    let (tray, quiet) = (a.s.tray && !a.driven && keep, arg("--at-start"));
+    if quiet && !tray { a.inst.window().set_minimized(true) }
+    a.away = quiet && tray;
     if a.driven { a.inst.window().set_position(slint::PhysicalPosition::new(-9000, 0)); a.inst.window().set_size(slint::PhysicalSize::new(1920, 1080)); proof::drive() }
     else if a.script.is_none() { input::listen() }
     APP.with(|x| *x.borrow_mut() = Some(a));
-    handle.run()?;
+    handle.show()?;
+    if tray { shell::tray(true); if quiet { handle.window().with_winit_window(|w| w.set_visible(false)); } }
+    slint::run_event_loop_until_quit()?;
+    shell::tray(false);
     app(|a| a.save());
     // leave at once: taking the graphics down piece by piece while the card still draws the last picture
     // crashes inside Direct3D (0x87A), and Windows frees everything anyway
@@ -662,6 +720,7 @@ pub fn run(settings: Option<Settings>) -> R<()> {
 /// Someone started the launcher again: show this one.
 pub fn come_forward() {
     let _ = slint::invoke_from_event_loop(|| { app(|a| {
+        if std::mem::take(&mut a.away) { a.inst.window().with_winit_window(|w| w.set_visible(true)); a.asleep(); }
         a.inst.window().set_minimized(false);
         a.inst.window().with_winit_window(|w| w.focus_window());
         a.played();
@@ -687,10 +746,4 @@ pub fn memory() -> f64 {
     let mut c = PROCESS_MEMORY_COUNTERS_EX2 { cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32, ..Default::default() };
     unsafe { let _ = GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut c).cast(), c.cb); }
     c.PrivateWorkingSetSize as f64 / 1048576.
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn every_theme_loads() { for (t, p) in super::themes() { if let Err(e) = super::theme(&p) { panic!("{t}:\n{e}") } } }
 }

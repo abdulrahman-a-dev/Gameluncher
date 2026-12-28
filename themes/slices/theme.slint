@@ -67,7 +67,7 @@ export component Theme inherits Window {
             y: parent.height - self.height - (parent.x + self.width > root.width - hints.width ? hints.height : 0px);
             animate y { duration: Move.t(300ms); easing: Move.ease; }
             width: hours.preferred-width + 32px; height: 39px;
-            background: game.accent;
+            background: game.accent; visible: App.hours;
             opacity: on ? 1 : 0;
             animate opacity { duration: on ? Move.f(App.fast ? 100ms : 300ms) : 0ms; delay: on && !App.fast ? Move.t(300ms) : 0ms; easing: Move.css; }
             hours := Text { text: game.line; color: game.on-accent; font-weight: 700; }

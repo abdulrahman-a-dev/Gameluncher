@@ -20,12 +20,13 @@ impl App {
         self.launch_picture();
         self.set("launch", num(1.));
         // the game starts when the movement has settled, and the launcher goes when both have faded
-        after(1200, move |a| if keep {
+        let ms = |t: f64| (t / self.s.speed) as u64;
+        after(ms(1200.), move |a| if keep {
             a.save();
             if let Err(e) = play::send_watcher(id) { data::log(&format!("no watcher: {e}")); a.launched(false); a.say("Windows did not let me start it") }
         });
-        after(2200, |a| if a.launching { a.set("launch", num(2.)) });
-        after(3000, |a| if a.launching { a.launched(true) });
+        after(ms(2200.), |a| if a.launching { a.set("launch", num(2.)) });
+        after(ms(3000.), |a| if a.launching { a.launched(true) });
     }
     /// The sharpest picture there is; the full one may still be on its way.
     pub fn launch_picture(&mut self) {
@@ -67,12 +68,20 @@ impl App {
         if over.is_empty() { return }
         self.relist();
         self.save();
+        self.jumps();
         if let Some((i, problem)) = back {
             self.select(i);
             self.following = true;
             if self.opens() != Opens::Always { self.open_game(true) }
             if !problem.is_empty() { let n = self.lib.games[i].name.clone(); self.say(&format!("{n} did not start: {problem}")) }
         }
+    }
+    /// The last games, for a right click on the taskbar button.
+    pub fn jumps(&self) {
+        if !self.keep || self.driven { return }
+        let mut l: Vec<&library::Game> = self.lib.games.iter().filter(|g| g.played > 0 && !g.hidden).collect();
+        l.sort_by_key(|g| -g.played);
+        shell::jump_list(l.into_iter().take(8).map(|g| (g.id, g.name.clone(), g.exe.clone())).collect());
     }
     /// The words of game `i` that depend on the time.
     pub fn words(&self, i: usize) {

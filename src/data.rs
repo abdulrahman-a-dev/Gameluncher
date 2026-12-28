@@ -1,6 +1,6 @@
 //! The data folder: files saved safely, the log, and "only one copy runs".
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{fs, io::{self, Write}, path::{Path, PathBuf}, sync::{Mutex, OnceLock}};
+use std::{collections::BTreeMap, fs, io::{self, Write}, path::{Path, PathBuf}, sync::{Mutex, OnceLock}};
 use windows::{Win32::{Foundation::*, System::{SystemInformation::{GetLocalTime, GetSystemTime}, Threading::*}, UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow}}, core::HSTRING};
 
 /// `%APPDATA%\Gameluncher`, or the folder in GAMELUNCHER_DATA (tests, a portable copy).
@@ -39,10 +39,47 @@ pub struct Settings {
     pub keep_trailers: bool,
     pub music: bool,
     pub music_volume: f64,
+    /// One hue for every game, or -1: from each cover.
+    pub accent: i32,
+    /// Width of a cover in the grid, and in the full screen row.
+    pub cover: f64,
+    pub row: f64,
+    pub names: bool,
+    pub hours: bool,
+    /// Glow's background: blur in px, and how dark the layer over it is.
+    pub blur: f64,
+    pub dark: f64,
+    /// Size of the whole interface, on top of what Windows is set to.
+    pub size: f64,
+    pub speed: f64,
+    /// None: like Windows.
+    pub calm: Option<bool>,
+    pub orbit: bool,
+    /// 0 soft, 1 like the mockup, 2 quick
+    pub camera: u8,
+    /// Small sounds for moving and opening.
+    pub clicks: bool,
+    pub look_at_start: bool,
+    /// Background, cover, logo: SteamGridDB before Steam.
+    pub grid_first: [bool; 3],
+    /// Only the keys and buttons that were changed: action to name.
+    pub keys: BTreeMap<String, String>,
+    pub pads: BTreeMap<String, String>,
+    /// Button pictures: 0 the ones of the controller in use, 1 Xbox, 2 PlayStation
+    pub icons: u8,
+    pub repeat_after: f64,
+    pub repeat_every: f64,
+    pub rumble: bool,
+    /// 0 like last time, 1 window, 2 full screen
+    pub starts: u8,
+    pub pad_full: bool,
+    pub tray: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new(), sort: Default::default(), edge: 0, shine: false, while_playing: 0, trailers: true, trailer_delay: 1., keep_trailers: false, music: true, music_volume: 0.3 }
+        Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new(), sort: Default::default(), edge: 0, shine: false, while_playing: 0, trailers: true, trailer_delay: 1., keep_trailers: false, music: true, music_volume: 0.3,
+            accent: -1, cover: 172., row: 210., names: true, hours: true, blur: 50., dark: 0.72, size: 1., speed: 1., calm: None, orbit: true, camera: 1, clicks: false, look_at_start: true, grid_first: [false; 3],
+            keys: BTreeMap::new(), pads: BTreeMap::new(), icons: 0, repeat_after: 0.38, repeat_every: 0.09, rumble: false, starts: 0, pad_full: false, tray: false }
     }
 }
 /// Where the window was, in physical pixels, when it was neither maximized nor full screen.
@@ -72,6 +109,8 @@ pub fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
     T::default()
 }
 
+/// "2026-12-28"
+pub fn today() -> String { let t = unsafe { GetLocalTime() }; format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay) }
 /// Seconds since 1970.
 pub fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64) }
 /// Which day that was here: two times with a midnight between them differ by one.
@@ -86,11 +125,15 @@ pub fn day(t: i64) -> i64 {
     (t + shift).div_euclid(86400)
 }
 
+/// The launcher crashed the last time it ran; its log is in `log.old.txt`.
+pub static CRASHED: OnceLock<bool> = OnceLock::new();
 static LOG: Mutex<Option<fs::File>> = Mutex::new(None);
 /// Starts a new log, keeps the last one, and writes crashes into it.
 pub fn start_log() {
     let p = dir().join("log.txt");
-    let _ = fs::rename(&p, dir().join("log.old.txt"));
+    let old = dir().join("log.old.txt");
+    let _ = fs::rename(&p, &old);
+    let _ = CRASHED.set(fs::read(&old).is_ok_and(|b| b.windows(7).any(|w| w == b"CRASH: ")));
     *LOG.lock().unwrap() = fs::File::create(p).ok();
     log(concat!("Gameluncher ", env!("CARGO_PKG_VERSION")));
     std::panic::set_hook(Box::new(|p| log(&format!("CRASH: {p}\n{}", std::backtrace::Backtrace::force_capture()))));

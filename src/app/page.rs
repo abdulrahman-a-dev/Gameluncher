@@ -29,7 +29,8 @@ impl App {
         if on == self.open || on && self.games.get(self.sel).is_none_or(|g| !g.shown) { return }
         self.open = on;
         self.set("glide", num(500.));
-        self.glide_until = self.now() + 0.6;
+        self.glide_until = self.now() + 0.6 / self.pace() as f64;
+        if on && self.opens() != Opens::Always { self.feel(1) }
         if on {
             if self.opens() == Opens::In && self.list() == List::Strips {
                 let h = self.size().1 * self.inst.window().scale_factor();
@@ -105,7 +106,7 @@ impl App {
     }
     /// A minimized window is silent.
     pub fn asleep(&mut self) {
-        if self.trailer == 3 && let Some(p) = &self.player { p.send(if self.inst.window().is_minimized() { Cmd::Pause } else { Cmd::Play }) }
+        if self.trailer == 3 && let Some(p) = &self.player { p.send(if self.away || self.inst.window().is_minimized() { Cmd::Pause } else { Cmd::Play }) }
         self.tune();
     }
     fn art_high(&self) -> f32 { let h = self.size().1; match self.opens() { Opens::Side => 300., Opens::Pop => h * 0.6, _ => h } }
@@ -225,7 +226,8 @@ impl App {
         if self.page_moves {
             let room = match self.inst.get_global_property("App", "page-room") { Ok(Value::Number(n)) => n as f32, _ => 0. };
             self.page.target = self.page.target.clamp(0., room);
-            self.page_moves = self.page.step(dt, room);
+            if self.calm { (self.page.pos, self.page.speed) = (self.page.target, 0.) }
+            self.page_moves = self.page.step(dt, room, self.stiff());
             self.set("page-scroll", num(self.page.pos));
             busy = true;
         }

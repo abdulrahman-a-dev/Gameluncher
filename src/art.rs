@@ -123,13 +123,26 @@ pub fn grid_key() -> Option<String> {
     }
 }
 
+pub fn set_grid_key(key: &str) -> Result<(), String> {
+    use windows::{Win32::Security::Credentials::*, core::{PWSTR, w}};
+    let mut name: Vec<u16> = "Gameluncher SteamGridDB\0".encode_utf16().collect();
+    let mut b = key.trim().as_bytes().to_vec();
+    unsafe {
+        if b.is_empty() { return CredDeleteW(w!("Gameluncher SteamGridDB"), CRED_TYPE_GENERIC, None).map_err(|e| e.message()) }
+        CredWriteW(&CREDENTIALW { Type: CRED_TYPE_GENERIC, TargetName: PWSTR(name.as_mut_ptr()), CredentialBlobSize: b.len() as u32, CredentialBlob: b.as_mut_ptr(), Persist: CRED_PERSIST_LOCAL_MACHINE, ..Default::default() }, 0).map_err(|e| e.message())
+    }
+}
+/// Does SteamGridDB take this key?
+pub fn try_grid_key(key: &str) -> Result<(), Error> { net::json("https://www.steamgriddb.com/api/v2/search/autocomplete/portal", &format!("Authorization: Bearer {}", key.trim())).map(|_| ()) }
+
 // ---- everything for one game
 
 #[derive(Default, Debug)]
 pub struct Fetched { pub steam: Option<u32>, /** what was saved, and from where */ pub got: Vec<(&'static str, String)>, /** something could not be reached: try again another time */ pub again: bool }
 
-/// Finds and saves what a game does not have yet.
-pub fn fetch(g: &Game, key: Option<&str>) -> Fetched {
+/// Finds and saves what a game does not have yet. `grid_first`: SteamGridDB before Steam, for background, cover and logo.
+/// `again`: also what it has, except the player's own pictures; the old one stays until the new one is there.
+pub fn fetch(g: &Game, key: Option<&str>, grid_first: [bool; 3], again: bool) -> Fetched {
     let (files, mut out) = (Files::of(g), Fetched { steam: g.steam, ..Default::default() });
     let mut check = |r: Result<Vec<u8>, Error>| match r { Ok(b) => Some(b), Err(Error::Missing) => None, Err(e) => { data::log(&format!("pictures for {}: {e}", g.name)); out.again = true; None } };
 
@@ -147,16 +160,18 @@ pub fn fetch(g: &Game, key: Option<&str>) -> Fetched {
         if let Some(id) = out.steam { item = store(id) }
     }
     let item = item.unwrap_or_else(|e| { check(Err(e)); Value::Null });
-    for k in [Kind::Cover, Kind::Back, Kind::Logo] {
-        if files.path(k).is_some() { continue }
+    for (k, grid_first) in [Kind::Back, Kind::Cover, Kind::Logo].into_iter().zip(grid_first) {
+        if files.path(k).is_some() && (!again || g.from.get(k.name()).is_none_or(|u| u.is_empty())) { continue }
         let mut list = match out.steam { Some(id) if !item.is_null() => on_steam(id, &item, k), _ => vec![] };
-        let steam = list.len();
-        if let Some(key) = key { list.extend(on_grid(key, out.steam, &g.name, k).unwrap_or_default().into_iter().take(1)) }
+        if k == Kind::Back { list.truncate(2) } // one screenshot is enough to stand in
+        if let Some(key) = key {
+            let grid = on_grid(key, out.steam, &g.name, k).unwrap_or_default().into_iter().take(1);
+            if grid_first { list.splice(0..0, grid); } else { list.extend(grid) }
+        }
         // the first good one; a small picture only when nothing better comes
         let enough = match k { Kind::Cover => 600, Kind::Back => 1920, _ => 600 };
         let mut best: Option<(u32, Vec<u8>, String)> = None;
-        for (n, c) in list.iter().enumerate() {
-            if k == Kind::Back && n > 1 && n < steam { continue } // one screenshot is enough to stand in
+        for c in &list {
             let Some(b) = check(net::get(&c.url, "")) else { continue };
             let Some((w, _)) = size(&b) else { continue };
             if best.as_ref().is_none_or(|x| w > x.0) { best = Some((w, b, c.url.clone())) }
@@ -230,7 +245,7 @@ mod tests {
     fn real_art() {
         for (id, name) in [(None, "OneShot"), (None, "Big Walk"), (Some(1245620), "Elden Ring"), (None, "No Such Game Anywhere 9")] {
             let g = Game { id: 900000 + id.unwrap_or(0) % 1000 + name.len() as u32, name: name.into(), steam: id, ..Default::default() };
-            let (t, r) = (std::time::Instant::now(), fetch(&g, None));
+            let (t, r) = (std::time::Instant::now(), fetch(&g, None, [false; 3], false));
             println!("{name}: {r:?} in {:.1} s", t.elapsed().as_secs_f32());
             for k in [Kind::Cover, Kind::Back, Kind::Logo] { println!("   {k:?} {:?}", Files::of(&g).path(k).and_then(|p| size(&fs::read(p).unwrap()))) }
             let _ = fs::remove_dir_all(Files::of(&g).dir);

@@ -18,7 +18,7 @@ impl App {
     /// Plays what belongs to this moment, or nothing.
     pub fn tune(&mut self) {
         self.tunes.due = 0.;
-        let away = self.launching || self.inst.window().is_minimized();
+        let away = self.launching || self.away || self.inst.window().is_minimized();
         let loud = self.trailer == 3 && self.clip.is_none() && !self.muted;
         let want = match &self.tunes.listen {
             _ if away => None,

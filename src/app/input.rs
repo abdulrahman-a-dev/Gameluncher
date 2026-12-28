@@ -56,20 +56,32 @@ pub fn nearest(from: [f32; 4], d: i8, to: &[Spot]) -> Option<&Spot> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Pad { Dir(i8), A, B, X, Y, Menu, View }
+pub enum Pad { Dir(i8), /** by its name in `keys` */ Btn(&'static str) }
+/// A short push in every controller that can.
+static RUMBLE: std::sync::Mutex<Option<gilrs::ff::Effect>> = std::sync::Mutex::new(None);
+pub fn rumble() { if let Ok(r) = RUMBLE.lock() && let Some(r) = &*r { let _ = r.play(); } }
+fn make_rumble(g: &mut gilrs::Gilrs) {
+    use gilrs::ff::*;
+    let can: Vec<_> = g.gamepads().filter(|p| p.1.is_ff_supported()).map(|p| p.0).collect();
+    let push = BaseEffect { kind: BaseEffectType::Weak { magnitude: 30_000 }, scheduling: Replay { play_for: Ticks::from_ms(60), ..Default::default() }, ..Default::default() };
+    let e = if can.is_empty() { None } else { EffectBuilder::new().add_effect(push).repeat(Repeat::For(Ticks::from_ms(60))).gamepads(&can).finish(g).ok() };
+    if let Ok(mut r) = RUMBLE.lock() { *r = e }
+}
 /// Any controller Windows knows, on a thread of its own.
 pub fn listen() {
     std::thread::spawn(|| {
         use gilrs::{Axis, Button, EventType::*, Gilrs};
         let mut g = match Gilrs::new() { Ok(g) => g, Err(e) => return data::log(&format!("no controllers: {e}")) };
         let mut stick = [false; 4];
+        make_rumble(&mut g);
         loop {
             let Some(e) = g.next_event_blocking(Some(std::time::Duration::from_millis(500))) else { continue };
             let sony = g.connected_gamepad(e.id).is_some_and(|p| p.vendor_id() == Some(0x054c));
             let send = |b: Pad, down: bool| { let _ = slint::invoke_from_event_loop(move || pressed(b, down, sony)); };
             let which = |b| Some(match b {
                 Button::DPadLeft => Pad::Dir(0), Button::DPadRight => Pad::Dir(1), Button::DPadUp => Pad::Dir(2), Button::DPadDown => Pad::Dir(3),
-                Button::South => Pad::A, Button::East => Pad::B, Button::West => Pad::X, Button::North => Pad::Y, Button::Start => Pad::Menu, Button::Select => Pad::View, _ => return None,
+                Button::South => Pad::Btn("a"), Button::East => Pad::Btn("b"), Button::West => Pad::Btn("x"), Button::North => Pad::Btn("y"), Button::Start => Pad::Btn("menu"), Button::Select => Pad::Btn("view"),
+                Button::LeftTrigger => Pad::Btn("lb"), Button::RightTrigger => Pad::Btn("rb"), Button::LeftTrigger2 => Pad::Btn("lt"), Button::RightTrigger2 => Pad::Btn("rt"), Button::LeftThumb => Pad::Btn("ls"), Button::RightThumb => Pad::Btn("rs"), _ => return None,
             });
             match e.event {
                 ButtonPressed(b, _) => if let Some(b) = which(b) { send(b, true) },
@@ -82,6 +94,7 @@ pub fn listen() {
                         if on != stick[d] { stick[d] = on; send(Pad::Dir(d as i8), on) }
                     }
                 }
+                Connected => make_rumble(&mut g),
                 Disconnected => for d in 0..4 { stick[d] = false; send(Pad::Dir(d as i8), false) },
                 _ => {}
             }
@@ -90,20 +103,20 @@ pub fn listen() {
 }
 pub fn pressed(b: Pad, down: bool, sony: bool) {
     if app(|a| a.awake) != Some(true) { return }
+    // the first touch of a controller can bring full screen
+    if down && app(|a| { let go = a.s.pad_full && !a.full && a.catching.is_none(); if go { a.pad = true; a.mode(true); a.inst.window().request_redraw() } go }) == Some(true) { return }
     if let Pad::Dir(d) = b {
         if down { app(|a| { let n = a.now(); a.held.press(d, n) }); go(d, false) } else { app(|a| a.held.release(d)); }
-    } else if down {
+    } else if let Pad::Btn(name) = b && down {
         app(|a| {
             a.by_keys(true);
             a.pad = true;
-            if a.sony != sony { a.sony = sony; a.set("buttons", num(sony as i32 as f32)) }
-            match b {
-                Pad::A => a.enter(), Pad::B => a.go_back(),
-                Pad::X if a.keys_on => a.type_key("back"), Pad::Y if a.keys_on => a.type_key(" "),
-                Pad::X => if !a.popup_on { a.favorite() }, Pad::Y => a.mode(!a.full),
-                Pad::Menu => if !a.popup_on { let (w, h) = a.size(); a.action("settings", [w / 2., h / 2.]) },
-                Pad::View => if a.keys_on { a.type_key("done") } else if !a.popup_on { a.action("search", [0.; 2]) },
-                Pad::Dir(_) => {}
+            if a.sony != sony { a.sony = sony; a.dress_pads() }
+            if !a.caught(Some(name), true, false) {
+                match name {
+                    "x" if a.keys_on => a.type_key("back"), "y" if a.keys_on => a.type_key(" "), "view" if a.keys_on => a.type_key("done"),
+                    _ => if let Some(id) = a.action_of(name, true) && (!a.keys_on || ["enter", "back"].contains(&id)) { a.act(id) }
+                }
             }
             a.inst.window().request_redraw();
         });
@@ -233,7 +246,7 @@ impl App {
         if is(Escape) { if self.full && !self.keys_on && !self.popup_on && !self.open && self.query.is_empty() { self.mode(false) } else if self.full && self.opens() == Opens::Always && self.peek && !self.keys_on && !self.popup_on && self.query.is_empty() { self.mode(false) } else { self.go_back() } }
         else if is(Return) { self.enter() }
         else if is(Tab) { self.tab(spots) }
-        else if is(F11) { self.mode(!self.full) }
+        else if let Some(id) = keys::key_name(t).and_then(|k| self.action_of(k, false)) { self.act(id) }
         else if self.popup_on { return false }
         else if t == " " && !self.focus.is_empty() { self.enter() }
         else if is(Backspace) { let mut q = self.query.clone(); q.pop(); if q != self.query { self.search(&q) } }
@@ -324,6 +337,7 @@ impl App {
 
 /// The key callback: arrows move, everything else is handled at once.
 pub fn key(t: &str, repeat: bool) -> bool {
+    if !repeat && app(|a| a.caught(keys::key_name(t), false, t.starts_with(char::from(slint::platform::Key::Escape)))) == Some(true) { return true }
     if let Some(d) = arrow(t) {
         if !repeat { app(|a| { let n = a.now(); a.held.press(d, n); a.pad = false }); go(d, false) }
         return true

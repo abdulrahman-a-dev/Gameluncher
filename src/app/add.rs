@@ -34,6 +34,7 @@ impl App {
         if !self.popup_on { self.before.push(self.focus.clone()); self.focus(""); }
         self.want = 3;
         (self.popup, self.popup_on) = (what, true);
+        self.feel(1);
         self.set("popup", Value::String(what.into()));
         self.set("popup-x", num(from[0]));
         self.set("popup-y", num(from[1]));
@@ -47,14 +48,17 @@ impl App {
         self.closed();
         self.inst.window().request_redraw();
     }
-    fn closed(&mut self) { if self.popup == "edit" { self.hush(); edit::next_round(); self.edit = Default::default(); } }
+    fn closed(&mut self) { (self.sure, self.catching) = (None, None); if self.popup == "edit" { self.hush(); edit::next_round(); self.edit = Default::default(); } }
     /// A short message above the bar, gone by itself.
-    pub fn say(&mut self, text: &str) {
+    pub fn say(&mut self, text: &str) { self.tell(text, "") }
+    /// The same; a click on it does something.
+    pub fn tell(&mut self, text: &str, does: &str) {
+        self.set("notice-does", Value::String(does.into()));
         self.set("notice", Value::String(text.into()));
         self.set("notice-on", Value::Bool(true));
         self.said += 1;
         let n = self.said;
-        slint::Timer::single_shot(std::time::Duration::from_secs(5), move || { app(|a| if a.said == n { a.set("notice-on", Value::Bool(false)) }); });
+        slint::Timer::single_shot(std::time::Duration::from_secs(if does.is_empty() { 5 } else { 15 }), move || { app(|a| if a.said == n { a.set("notice-on", Value::Bool(false)) }); });
     }
 
     pub fn action(&mut self, what: &str, at: [f32; 2]) {
@@ -68,7 +72,9 @@ impl App {
             "folder" => self.choose_path(true, |a, p| a.folder(p, true)),
             "edit" => self.edit(at),
             "own-picture" => self.choose_path(false, |a, p| a.own_picture(p)),
-            "settings" => { self.dress_settings(); self.open_popup("settings", at) }
+            "settings" => { self.open_popup("settings", at); self.fresh_lines() }
+            "playnite" => { let (w, h) = self.size(); self.open_popup("settings", [w / 2., h / 2.]); self.settings_named("Library") }
+            "crash-log" => shell::open(&data::dir().join("log.old.txt")),
             "enter" => self.enter(),
             "back" => self.go_back(),
             "favorite" => self.favorite(),
@@ -148,6 +154,8 @@ impl App {
         self.tile(self.lib.games.len() - 1, true);
     }
     fn after_adding(&mut self) {
+        // the first games: their hours may be in Playnite
+        if self.lib.games.iter().all(|g| g.played == 0 && g.seconds == 0) && crate::playnite::file().is_some() { self.tell("Hours from Playnite can be copied. Click here.", "playnite") }
         self.search("");
         if let Some(i) = (0..self.games.len()).filter(|&i| self.games[i].shown).min_by_key(|&i| self.games[i].slot) { self.select(i) }
         self.following = true;

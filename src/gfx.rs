@@ -200,11 +200,13 @@ fn tint(p: &mut RgbaImage, saturate: f32, brightness: f32) {
     }
 }
 
-/// Glow's background: the picture blurred by 50 px (at 1920 wide), a little more colorful, slightly zoomed. Tiny on purpose.
-pub fn blurred_stage(hero: &RgbaImage) -> RgbaImage {
-    let mut p = imageops::fast_blur(&fill(hero, 192, 108), 5.);
+/// Glow's background: the picture blurred by `blur` px (at 1920 wide), a little more colorful, slightly zoomed. As small as the blur allows.
+pub fn blurred_stage(hero: &RgbaImage, blur: f32) -> RgbaImage {
+    let w = (9600. / blur.max(5.)) as u32;
+    let h = w * 9 / 16;
+    let mut p = imageops::fast_blur(&fill(hero, w, h), 5.);
     tint(&mut p, 1.3, 1.);
-    imageops::crop_imm(&p, 19, 11, 154, 86).to_image()
+    imageops::crop_imm(&p, w * 19 / 192, h * 11 / 108, w * 154 / 192, h * 86 / 108).to_image()
 }
 
 /// The light behind a cover, made from its own colors. Matches the picture box in the Glow theme (1.6 x 1.4 covers).

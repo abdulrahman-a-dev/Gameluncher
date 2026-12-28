@@ -19,7 +19,8 @@ pub const EASE: [f32; 4] = [0.2, 0.9, 0.25, 1.];
 pub struct Camera { pub pos: f32, pub speed: f32, pub target: f32 }
 
 impl Camera {
-    const W: f32 = 11.;
+    /// The mockup's stiffness.
+    pub const W: f32 = 11.;
 
     /// Keep an item (at `from`, `size` long) away from the edges of the view.
     pub fn aim(&mut self, from: f32, size: f32, view: f32, content: f32) {
@@ -29,11 +30,11 @@ impl Camera {
         self.target = want.clamp(0., (content - view).max(0.));
     }
     /// Returns true while still moving.
-    pub fn step(&mut self, mut dt: f32, max: f32) -> bool {
+    pub fn step(&mut self, mut dt: f32, max: f32, w: f32) -> bool {
         while dt > 0. {
             let h = dt.min(0.008);
             dt -= h;
-            self.speed += (Self::W * Self::W * (self.target - self.pos) - 2. * Self::W * self.speed) * h;
+            self.speed += (w * w * (self.target - self.pos) - 2. * w * self.speed) * h;
             self.pos += self.speed * h;
         }
         if self.pos < 0. || self.pos > max {
@@ -44,12 +45,12 @@ impl Camera {
     }
 }
 
-/// A held direction: first step at once, the next after 380 ms, then one every 90 ms.
-#[derive(Default)]
-pub struct Held<D> { dir: Option<D>, next: f64 }
+/// A held direction: first step at once, the next after 380 ms, then one every 90 ms, unless set otherwise.
+pub struct Held<D> { dir: Option<D>, next: f64, pub after: f64, pub every: f64 }
+impl<D> Default for Held<D> { fn default() -> Self { Self { dir: None, next: 0., after: 0.380, every: 0.090 } } }
 
 impl<D: Copy + PartialEq> Held<D> {
-    pub fn press(&mut self, d: D, now: f64) { self.dir = Some(d); self.next = now + 0.380 }
+    pub fn press(&mut self, d: D, now: f64) { self.dir = Some(d); self.next = now + self.after }
     pub fn release(&mut self, d: D) { if self.dir == Some(d) { self.dir = None } }
     pub fn clear(&mut self) { self.dir = None }
     pub fn active(&self) -> bool { self.dir.is_some() }
@@ -57,7 +58,7 @@ impl<D: Copy + PartialEq> Held<D> {
     pub fn due(&mut self, now: f64) -> Option<D> {
         let d = self.dir?;
         if now < self.next { return None }
-        self.next = (self.next + 0.090).max(now);
+        self.next = (self.next + self.every).max(now);
         Some(d)
     }
 }
@@ -91,7 +92,7 @@ mod tests {
             let item = ((f as f32 / 165. / 0.09) as usize).min(49) as f32;
             c.aim(64. + item * 236., 210., view, content);
             let before = c.pos;
-            c.step(1. / 165., content - view);
+            c.step(1. / 165., content - view, Camera::W);
             biggest = biggest.max((c.pos - before).abs());
             if c.pos < content - view { assert!((c.speed - last_v).abs() < 600., "speed jumped") }
             last_v = c.speed;
