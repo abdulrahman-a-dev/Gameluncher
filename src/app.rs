@@ -55,6 +55,8 @@ struct App {
     calm: bool, sharp: f32, away: bool,
     /// Only this collection is shown, or "" for all.
     within: String,
+    /// A newer launcher that can be installed.
+    newer: Option<crate::update::New>,
     /// In Settings: the answer that is asked twice, the action that waits for its key, and the space used.
     sure: Option<(usize, usize)>, catching: Option<(usize, bool)>, used: String,
     lib: Library, games: Vec<Tile>, show: Show, add: add::Adding, edit: edit::Editing, fetching: std::collections::HashSet<u32>, popup: &'static str, popup_on: bool, said: u32, fresh_until: f64,
@@ -89,9 +91,10 @@ fn num(v: f32) -> Value { Value::Number(v as f64) }
 fn root() -> PathBuf {
     // beside the program once installed, at the top of the project while building
     let mut p = std::env::current_exe().unwrap_or_default();
-    while p.pop() { if p.join("themes").is_dir() { return p } }
+    while p.pop() { if p.join("themes/shared").is_dir() { return p } }
     ".".into()
 }
+pub fn files_here() -> bool { root().join("themes/shared").is_dir() }
 
 impl App {
     fn now(&self) -> f64 { self.start.elapsed().as_secs_f64() }
@@ -435,7 +438,7 @@ impl App {
         let now = self.now();
         let dt = (now - self.last).clamp(0., 0.05) as f32;
         self.last = now;
-        if self.first_frame.is_none() { self.first_frame = Some(now); self.rescale() }
+        if self.first_frame.is_none() { self.first_frame = Some(now); shell::window_icon(self.hwnd()); self.rescale() }
         if self.unglide > 0 { self.unglide -= 1; if self.unglide == 0 {
             for i in 0..self.games.len() { if let Some(Value::Struct(s)) = self.rows.row_data(i) { if matches!(s.get_field("jump"), Some(Value::Bool(true))) { self.row(i, |s| s.set_field("jump".into(), Value::Bool(false))) } } }
         } }
@@ -652,7 +655,7 @@ pub fn run(settings: Option<Settings>) -> R<()> {
     let muted = s.muted;
     let sel = lib.games.iter().position(|x| x.name == s.selected).unwrap_or(0);
     let mut a = App {
-        s, keep, driven: arg("--drive"), g: g.clone(), inst, looks, theme: first.clone(), full: false, themes, calm: false, sharp: 1., away: false, within: String::new(), sure: None, catching: None, used: String::new(), lib, games: vec![], show: Show::All, add: Default::default(), edit: Default::default(), fetching: Default::default(), popup: "", popup_on: false, said: 0, fresh_until: 0., rows: Default::default(), slices: Default::default(), sel, query: String::new(), count: 0,
+        s, keep, driven: arg("--drive"), g: g.clone(), inst, looks, theme: first.clone(), full: false, themes, calm: false, sharp: 1., away: false, within: String::new(), newer: None, sure: None, catching: None, used: String::new(), lib, games: vec![], show: Show::All, add: Default::default(), edit: Default::default(), fetching: Default::default(), popup: "", popup_on: false, said: 0, fresh_until: 0., rows: Default::default(), slices: Default::default(), sel, query: String::new(), count: 0,
         held: Held::default(), last_pick: -9., fast_until: 0., fast: false, camera: Camera::default(), following: false, wheel: false, mouse: (0., 0.), mouse_moved: false,
         picked_at: 0., quick: false, rims, lit: [-1; 3], lit_now: 0, slice_at: 0., slice_time: 0.55, slice_curve: EASE, slide_at: -9., slide_new: false, list_wide: 0., glide_until: 0., screen,
         page: Camera::default(), page_moves: false, page_b: false, page_shown: None, about_at: 0., about_id: None, about_rows: Default::default(), about_left: Default::default(), player_asked: false, closed_at: 0., launching: false,
@@ -675,6 +678,7 @@ pub fn run(settings: Option<Settings>) -> R<()> {
     if full || first != "glow" { a.mode(full) }
     a.played();
     a.jumps();
+    if keep && !a.driven && a.s.updates { a.look_for_update(false) }
     if keep && data::CRASHED.get() == Some(&true) { a.tell("The launcher crashed last time. Click here for the log.", "crash-log") }
     data::log(&format!("graphics card {gpu:.2} s, themes {:.2} s, ready to show after {:.2} s", read, start.elapsed().as_secs_f64()));
     a.inst.window().set_rendering_notifier(|s, _| match s {

@@ -255,6 +255,8 @@ Added while building (proposed): Settings also has "Speed of movements" 50 to 15
 **Edit a game** also gets (proposed), as a further tab "Game": name, exe to start, launch arguments, run as administrator, working folder, hours played correction, collections, trailer and music on/off, open folder, remove from library (never deletes game files).
 
 ## 9c. Being an app (proposed unless marked)
+- Built: the exe is its own installer. `release.ps1` makes `dist\Gameluncher-Setup.exe` with all files inside; started under that name, or without its files beside it, it installs into `%LOCALAPPDATA%\Programs\Gameluncher`. `--uninstall` asks, asks again about the library (No is the default) and touches nothing it did not make. Not signed, so Windows warns the first time.
+- Updates: from the releases of the GitHub repository named as `repository` in Cargo.toml. **None is named yet**, so the launcher does not look and shows no update lines. A new version is used only if its SHA-256 matches the one GitHub gives.
 - One `.exe` with its own icon, an installer for one user without administrator rights, and an uninstaller that asks before removing the library.
 - Only one copy runs; starting it again brings the window forward.
 - Remembers window size, position, mode, theme and the selected game.
@@ -400,7 +402,7 @@ In the user's app data folder: one library file (saved safely, one backup), one 
 - Broken theme: say what is wrong and use Glow.
 
 ## 11. Technology
-**Pure Rust with Slint** (owner chose pure Rust; Slint is proposed). Checked: Slint 1.19.1, `slint-interpreter` loads `.slint` files while the app runs, which is what lets other people make themes. Free for desktop apps that say they use Slint, so Settings shows "Made with Slint". Slint has official video and wgpu examples. Controllers: `gilrs`.
+**Pure Rust with Slint** (owner chose pure Rust; Slint is proposed). Checked: Slint 1.19.1, `slint-interpreter` loads `.slint` files while the app runs, which is what lets other people make themes. Free for desktop apps that say they use Slint, so Settings shows "Made with Slint". **Open before sharing the app** (found 2026-12-28): the same free license "does not permit the distribution of Application that exposes the APIs, in part or in total, of the Software". Themes that other people write in Slint's language may count as that. Using it yourself is fine. Ways out: ask Slint, publish the launcher under GPL 3, or ship without "Add a theme". Slint has official video and wgpu examples. Controllers: `gilrs`.
 
 **Theme = a folder:** `theme.json` (name, maker, version, modes, how a game opens), `theme.slint` (layout, colors, motion), pictures and fonts.
 - The app gives every theme the same data and actions. Themes only decide look and movement.
@@ -432,6 +434,8 @@ Suggested crates (proposed, check current versions): `slint`, `slint-interpreter
 
 **After step 4** (two full runs, 2026-12-28, all three themes): holding a direction 0.1 to 1.1% late, slice opening 0.0 to 0.2%, trailer 0.0 to 0.1%, pop-up 0.5 to 0.7%, side panel 0.5%, Settings, Edit and Add 0.4 to 0.5%. **Still above the targets:** search 2.7 to 3.7% on the first letters (Names 1.2 to 2.5%), changing screen or theme 0.6 to 2.7% with one picture of about 50 ms when entering full screen, and memory with a trailer in Names 307 to 341 MB (Slices 259 to 283). First idea for the memory: all three themes stay loaded at about 30 MB each, only the two chosen ones are needed.
 
+**After step 8** (the release build, 2026-12-28): holding a direction 0.0 to 0.2% late, slice opening 0.8%, trailer 0.1%, search 0.3 to 1.9% and pop-up 0.3 to 2.3% over three runs (two of three under 1%), side panel 0.0 to 1.3%, Settings, Edit and Add 0.9%. **Still above the target:** changing screen or theme 2.4 to 3.3% (one picture of about 60 ms), and a single picture of about 26 ms on the first letter of a search. First picture 0.47 to 0.69 s, all 50 covers 1.33 s. Memory with 40 real games: Glow 157 to 182 MB, with a trailer 254; Names, which always has its page open, 213 to 262, with a trailer 290. `--proof` shows more because it loads all three themes. The real watcher: 0.1 MB, 125 ms of processor time in its first 4 seconds.
+
 **How the first-use stutters went away:** Skia writes its graphics programs as text while it draws, and Windows took 30 to 100 ms to make each. `src/programs.rs` answers that call from saved results, shipped in `src/programs.bin`. New ones are added to `programs.bin` in the data folder. After visual changes or a Slint update, walk through every screen and append that file to the shipped one.
 
 **In themes, everything outside the window must be `visible: false`.** Slint does not draw it, but still walks through all its parts on every picture: it cost 1 ms of the 6 ms there are.
@@ -446,7 +450,7 @@ Suggested crates (proposed, check current versions): `slint`, `slint-interpreter
 5. Play, watcher, playtime, Playnite copy. (built 2026-12-28; the Playnite reader found 30 games in a copy of the owner's library, 21 with hours. Playnite must be closed while its hours are copied)
 6. Trailers with sound, descriptions, music search, listening and download. (built 2026-12-28; **yt-dlp itself is not tested**: it is not on the owner's PC, a stand-in answered instead)
 7. All settings and customization (9b), app behavior (9c). (built 2026-12-28; **not tested by hand yet**: a real controller with vibration and changed buttons, the tray icon, starting with Windows. All text is still in the code where it is used, not in one place for translation)
-8. Theme guide, installer, updates, polish.
+8. Theme guide, installer, updates, polish. (built 2026-12-28: `docs/theme-guide.txt`, whose example a test loads; `release.ps1`; install, update over a running launcher and removal tested in a throwaway folder. Open: a GitHub repository for updates, the Slint license question in section 11, and downloading a real update, which needs a release)
 
 Each step ends with something the owner can open and try, committed in git. Compare each screen with its picture in `docs/shots/`, and each movement with the mockup, before calling it done. The mockup is done only when the owner says so: motion is judged by eye, so show it, do not just report numbers.
 

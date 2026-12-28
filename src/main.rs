@@ -12,19 +12,23 @@ mod play;
 mod playnite;
 mod programs;
 mod scan;
+mod setup;
 mod shell;
 mod trailer;
+mod update;
 mod video;
 
 fn main() {
     let arg = |s: &str| std::env::args().any(|a| a == s);
     let after = |s: &str| std::env::args().skip_while(|a| a != s).nth(1).and_then(|i| i.parse().ok());
     if let Some(id) = after("--after") { shell::wait_for(id) }
+    if arg("--uninstall") { return setup::remove(arg("--quiet")) }
+    if arg("--install") || setup::needed(app::files_here()) { return setup::install(arg("--quiet")) }
     // from the launcher itself, or from the taskbar's list of games
     if let Some(id) = after("--watch").or_else(|| after("--play")) { return play::watch(id, !arg("--alone")) }
     let sample = arg("--proof") || arg("--sample"); // made-up games, nothing is saved
-    if !sample && !data::only_copy(app::come_forward) { return }
+    if !sample && !data::only_copy(app::come_forward, || { let _ = slint::quit_event_loop(); }) { return }
     data::start_log();
     let settings = (!sample).then(|| data::load(&data::dir().join("settings.json")));
-    if let Err(e) = app::run(settings) { data::log(&format!("could not start: {e}")); std::process::exit(1) }
+    if let Err(e) = app::run(settings) { data::log(&format!("could not start: {e}")); setup::tell(&format!("Gameluncher could not start: {e}")); std::process::exit(1) }
 }

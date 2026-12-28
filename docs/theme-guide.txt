@@ -1,0 +1,146 @@
+MAKING A THEME FOR GAMELUNCHER
+
+A theme decides how the launcher looks and moves. The launcher does the rest: finding games, pictures,
+playing, search, keyboard and controller. A theme cannot start programs or read anything outside its folder.
+
+
+THE QUICK WAY
+
+1. Settings > Themes > "Make a copy" on the theme that is closest to what you want. Its folder opens.
+2. Change theme.slint in any text editor.
+3. Press "Reload" in Settings > Themes. If something is wrong, the theme's line says what and where.
+4. To share it, put the folder into a zip file. Others add it with "From a zip file".
+
+Themes are written in Slint. How the language works: https://slint.dev/docs
+
+
+THE FILES
+
+theme.json     its name, and what the launcher has to know first
+theme.slint    the look
+preview.jpg    a picture for Settings, 480 x 270 (not required)
+fonts/ ...     fonts and pictures of your own. Allowed: slint json ttf otf ttc png jpg webp svg txt md
+
+theme.json
+  name, maker, version    shown in Settings
+  normal, full            the modes it is made for: one or both
+      opens               how a game opens: "side"    a panel at the side
+                                            "pop"     from the bottom
+                                            "in"      the game widens until it is the page
+                                            "always"  the page is always there, behind the list
+      back                the background: "soft" (blurred) or "sharp"
+  list                    who works out where the games are:
+                          "grid"    your theme, with the functions `place` and `extent`
+                          "strips"  the launcher, side by side: use App.slices[i].x and .w
+                          "lines"   the launcher, below each other: the same, and call App.measured(...)
+
+
+A COMPLETE SMALL THEME
+
+Put these two in a folder of their own, then Settings > Themes > "From a folder".
+
+----- theme.json -----
+{
+  "name": "Plain", "maker": "You", "version": "1",
+  "normal": { "opens": "side", "back": "soft" },
+  "list": "grid"
+}
+----- end -----
+
+----- theme.slint -----
+import { App, Move, Place, Backdrop, Keys } from "@launcher/app.slint";
+import { Look, Bar, Notice, Popups, Launch, Empty, Nothing } from "@launcher/parts.slint";
+import { GamePage } from "@launcher/page.slint";
+export { App }
+
+export component Theme inherits Window {
+    title: "Gameluncher";
+    min-width: 900px; min-height: 600px;
+    background: #101014;
+
+    // where a game goes. The keyboard, the controller and the camera ask for this too
+    out property <int> columns: Math.max(1, Math.floor((root.width - 96px) / 220px));
+    public pure function place(slot: int) -> Place {
+        return { x: 48px + Math.mod(slot, columns) * 220px, y: 48px + Math.floor(slot / columns) * 340px, w: 200px, h: 320px };
+    }
+    public pure function extent() -> Place {
+        return { x: 0px, y: 0px, w: 0px, h: 48px + Math.ceil(App.count / columns) * 340px + 100px };
+    }
+
+    Backdrop {}
+    Rectangle { background: #101014.with-alpha(App.dark); }
+    TouchArea { scroll-event(e) => { App.wheel(e.delta-y); return EventResult.accept; } }
+
+    Rectangle {
+        y: -App.camera;
+        for game[i] in App.games: Rectangle {
+            property <Place> at: place(game.slot);
+            x: at.x; y: at.y; width: at.w; height: at.h;
+            animate x, y { duration: game.jump ? 0ms : Move.t(App.glide); easing: Move.ease; }
+            opacity: game.shown ? 1 : 0;
+            animate opacity { duration: Move.f(300ms); }
+            visible: self.opacity > 0 && self.y + self.height > App.camera && self.y < App.camera + root.height;
+
+            Image {
+                y: 0px; width: 200px; height: 300px; source: game.cover; image-fit: cover;
+                transform-scale: App.selected == i ? 1.05 : 1;
+                animate transform-scale { duration: Move.t(300ms); easing: Move.spring; }
+            }
+            TouchArea {
+                pointer-event(e) => { if e.kind == PointerEventKind.move { App.hover(i); } }
+                clicked => { App.press(i); }
+                scroll-event(e) => { App.wheel(e.delta-y); return EventResult.accept; }
+            }
+        }
+    }
+
+    if App.library-empty: Empty { width: 100%; height: 100%; }
+    Nothing { x: 48px; y: 48px; }
+    Bar { x: (parent.width - self.width) / 2; y: parent.height - 56px; width: self.preferred-width; }
+
+    // the open game
+    Rectangle {
+        property <float> t: App.open ? 1 : 0;
+        animate t { duration: Move.t(400ms); easing: Move.ease; }
+        visible: t > 0;
+        x: root.width - 420px * t; width: 420px; height: 100%; clip: true;
+        background: Look.card;
+        GamePage { width: 100%; height: 100%; kind: "side"; window-height: root.height; }
+    }
+
+    // every theme needs these, last, so that they are on top
+    Notice { x: (parent.width - self.width) / 2; y: parent.height - 130px; }
+    Popups { width: 100%; height: 100%; }
+    Launch {}
+    Keys {}
+    init => { Look.corner = 6px; Look.card-corner = 12px; }
+}
+----- end -----
+
+
+WHAT YOU CAN USE
+
+"@launcher/app.slint"
+  App         everything the launcher knows. App.games[i]: name, line ("31 hours, today"), cover, tall, logo, icon,
+              accent, slot (its place), shown, favorite ... App.selected is the game in front
+  Move        Move.t(300ms) for movements, Move.f(300ms) for fades: put them around every time, so that
+              "Speed of movements" and "Reduce motion" work. Curves: Move.ease, Move.spring, Move.widen
+  Backdrop    the background picture, cross-fading
+  Keys        keyboard and controller. Without it nothing reacts to them
+"@launcher/parts.slint"
+  Look        colors and corners of the ready parts: set them in `init`
+  Bar, Hints, Notice, Popups, Launch, Empty, Nothing, Typing, Spot, Star, Field
+"@launcher/page.slint"
+  GamePage    the open game: trailer, logo, Play, description
+
+The comments in the launcher's own themes\shared\app.slint explain every value.
+
+
+GOOD TO KNOW
+
+- Everything that can be pressed needs a `Spot` inside, or the controller cannot reach it. The ready parts have one.
+- Give everything outside the window `visible: false`, as above. Otherwise it still costs time on every picture.
+- App.fast is true while the player holds a direction: use shorter movements then.
+- Respect App.names, App.hours, App.cover-size and App.dark where they fit: the player chose them in Settings.
+- Blurs and large shadows that move are slow. The launcher has blurred pictures ready: App.games[i].bloom.
+- A full screen theme needs `Hints` and `Typing` too. See Glow.

@@ -75,6 +75,7 @@ impl App {
             "settings" => { self.open_popup("settings", at); self.fresh_lines() }
             "playnite" => { let (w, h) = self.size(); self.open_popup("settings", [w / 2., h / 2.]); self.settings_named("Library") }
             "crash-log" => shell::open(&data::dir().join("log.old.txt")),
+            "update" => self.update(),
             "enter" => self.enter(),
             "back" => self.go_back(),
             "favorite" => self.favorite(),

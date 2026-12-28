@@ -1,6 +1,6 @@
 //! Settings: every line is a question with a few answers. A change shows at once.
 use super::*;
-use crate::{art, shell};
+use crate::{art, shell, update};
 
 pub enum Got { Pick(usize), Text(String) }
 enum Kind { /** the answers, and which one it is now */ Choice(Vec<String>, i32), /** less, the value, more */ Step(String), Text(String) }
@@ -40,7 +40,7 @@ const PARTS: &[Part] = &[
     ("Library", App::library_lines, Some(|s, d| (s.look_at_start, s.sort) = (d.look_at_start, d.sort))),
     ("Pictures", App::picture_lines, Some(|s, d| s.grid_first = d.grid_first)),
     ("Controls", App::control_lines, Some(|s, d| (s.icons, s.repeat_after, s.repeat_every, s.rumble, s.keys, s.pads) = (d.icons, d.repeat_after, d.repeat_every, d.rumble, d.keys, d.pads))),
-    ("App", App::app_lines, Some(|s, d| (s.starts, s.pad_full, s.tray, s.while_playing) = (d.starts, d.pad_full, d.tray, d.while_playing))),
+    ("App", App::app_lines, Some(|s, d| (s.starts, s.pad_full, s.tray, s.while_playing, s.updates) = (d.starts, d.pad_full, d.tray, d.while_playing, d.updates))),
     ("Themes", App::theme_lines, None),
     ("About", App::about_lines, None),
 ];
@@ -162,7 +162,7 @@ impl App {
         v
     }
     fn app_lines(&self) -> Vec<Line> {
-        vec![
+        let mut v = vec![
             choice("The launcher starts", "", ["Like last time", "In a window", "In full screen"], self.s.starts as i32, |a, k| a.s.starts = k as u8),
             switch("Start with Windows", "", shell::starts_with_windows(), |a, on| if let Err(e) = shell::start_with_windows(on) { a.say(&format!("Windows did not allow it: {}", e.message())) }),
             switch("Full screen when a controller is used", "", self.s.pad_full, |a, on| a.s.pad_full = on),
@@ -170,31 +170,37 @@ impl App {
             choice("While a game runs", "Closed, it takes no memory and comes back when the game ends", ["Close", "Minimize", "Stay"], self.s.while_playing as i32, |a, k| a.s.while_playing = k as u8),
             choice("Your library", "Games, hours, settings, pictures and music in one zip file", ["Back up", "Restore"], -1, |a, k| if k == 0 { a.choose_path(true, |a, p| a.back_up(p)) } else { a.choose_path(false, |a, p| a.restore(p)) }),
             choice("The launcher's own files", &data::dir().display().to_string(), ["Open the folder", "Open the log"], -1, |_, k| shell::open(&if k == 0 { data::dir().to_path_buf() } else { data::dir().join("log.txt") })),
-        ]
+        ];
+        if update::possible() {
+            v.push(switch("Look for new versions at every start", "On github.com. Nothing is installed without asking you", self.s.updates, |a, on| a.s.updates = on));
+            v.push(match &self.newer { Some(n) => button(&format!("Version {} is ready", n.version), "Your library stays as it is", "Install it", App::update), None => button("New versions", concat!("This is version ", env!("CARGO_PKG_VERSION")), "Look now", |a| a.look_for_update(true)) });
+        }
+        v
     }
     fn theme_lines(&self) -> Vec<Line> {
-        let mut v = vec![choice("Add a theme", "Themes are folders others can make and share. They only change how the launcher looks.", ["From a zip file", "From a folder", "Open the folder", "Reload"], -1, |a, k| match k {
+        let mut v = vec![choice("Add a theme", "Themes are folders others can make and share. They only change how the launcher looks.", ["From a zip file", "From a folder", "Open the folder", "Reload", "How to make one"], -1, |a, k| match k {
             0 => a.choose_path(false, |a, p| a.add_theme(p)), 1 => a.choose_path(true, |a, p| a.add_theme(p)),
             2 => { let d = data::dir().join("themes"); let _ = std::fs::create_dir_all(&d); shell::open(&d) }
-            _ => a.reload_themes(),
+            3 => a.reload_themes(),
+            _ => shell::open(&root().join("docs/theme-guide.txt")),
         }).wide()];
         for (key, t) in &self.themes {
             let modes: Vec<bool> = [(false, t.info.normal.is_some()), (true, t.info.full.is_some())].into_iter().filter(|m| m.1 && t.wrong.is_empty()).map(|m| m.0).collect();
             let used = |full: bool| if full { &self.s.theme_full == key } else { &self.s.theme_normal == key };
-            let words = modes.iter().map(|&f| format!("{}{}", if used(f) { "✓ " } else { "" }, if f { "Full screen" } else { "Normal mode" })).chain((!t.ours).then(|| "Remove".into())).collect::<Vec<_>>();
+            let words = modes.iter().map(|&f| format!("{}{}", if used(f) { "✓ " } else { "" }, if f { "Full screen" } else { "Normal mode" })).chain(t.wrong.is_empty().then(|| "Make a copy".into())).chain((!t.ours).then(|| "Remove".into())).collect::<Vec<_>>();
             let by = [t.info.maker.as_str(), &if t.info.version.is_empty() { String::new() } else { format!("version {}", t.info.version) }].iter().filter(|x| !x.is_empty()).map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
-            let (note, remove, key) = (if t.wrong.is_empty() { by } else { format!("Does not work: {}", t.wrong.lines().next().unwrap_or("")) }, modes.len(), key.clone());
-            let mut l = choice(&t.info.name, &note, words, -1, move |a, k| match modes.get(k) { Some(true) => a.s.theme_full = key.clone(), Some(false) => a.s.theme_normal = key.clone(), None => a.remove_theme(&key) }).wide();
+            let (note, remove, key) = (if t.wrong.is_empty() { by } else { format!("Does not work: {}", t.wrong.lines().next().unwrap_or("")) }, modes.len() + t.wrong.is_empty() as usize, key.clone());
+            let mut l = choice(&t.info.name, &note, words, -1, move |a, k| match modes.get(k) { Some(true) => a.s.theme_full = key.clone(), Some(false) => a.s.theme_normal = key.clone(), None if k < remove => a.copy_theme(&key), None => a.remove_theme(&key) }).wide();
             if !t.ours { l = l.risky(remove) }
-            l.picture = Image::load_from_path(&t.dir.join("preview.jpg")).ok();
+            l.picture = Some(t.dir.join("preview.jpg")).filter(|p| p.exists()).and_then(|p| Image::load_from_path(&p).ok());
             v.push(l);
         }
         v
     }
     fn about_lines(&self) -> Vec<Line> {
         vec![
-            choice("Gameluncher", concat!("Version ", env!("CARGO_PKG_VERSION")), [""; 0], -1, |_, _| {}),
-            choice("Nothing is sent about you", "The launcher asks Steam, SteamGridDB and YouTube for pictures, trailers and music by the name of a game. Nothing else leaves your PC.", [""; 0], -1, |_, _| {}),
+            choice("Gameluncher", concat!("Version ", env!("CARGO_PKG_VERSION"), ". Built with the work of many others."), ["Licenses"], -1, |_, _| shell::open(&root().join("docs/licenses.txt"))),
+            choice("Nothing is sent about you", "The launcher asks Steam, SteamGridDB and YouTube for pictures, trailers and music by the name of a game, and GitHub for new versions. Nothing else leaves your PC.", [""; 0], -1, |_, _| {}),
         ]
     }
 
@@ -272,6 +278,32 @@ impl App {
         if new.tray != old.tray && !self.driven { shell::tray(new.tray) }
         self.tune();
         self.following = true;
+    }
+
+    // ---- a newer launcher
+    /// `loud`: the player asked, so every answer is shown.
+    pub fn look_for_update(&mut self, loud: bool) {
+        if !update::possible() { return }
+        std::thread::spawn(move || {
+            let r = update::look();
+            edit::later(move |a| {
+                match r {
+                    Ok(Some(n)) => { a.tell(&format!("Version {} is ready. Click here to install it.", n.version), "update"); a.newer = Some(n) }
+                    Ok(None) => if loud { a.say("This is the newest version") },
+                    Err(e) => { data::log(&format!("looking for a new version: {e}")); if loud { a.say(&format!("Could not look for a new version: {e}")) } }
+                }
+                if a.popup == "settings" && a.popup_on { a.dress_settings() }
+            });
+        });
+    }
+    /// The new version's installer asks this one to end, takes its place and starts it again.
+    pub fn update(&mut self) {
+        let Some(n) = self.newer.clone() else { return };
+        self.say("Downloading the new version");
+        std::thread::spawn(move || {
+            let r = update::fetch(&n).and_then(|p| std::process::Command::new(p).args(["--install", "--quiet"]).spawn().map(|_| ()).map_err(|e| e.to_string()));
+            if let Err(e) = r { edit::later(move |a| { data::log(&format!("new version: {e}")); a.say(&format!("The new version was not installed: {e}")) }) }
+        });
     }
 
     // ---- the whole library in one file

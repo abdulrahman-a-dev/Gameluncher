@@ -3,6 +3,10 @@ name = "gameluncher"
 version = "0.1.0"
 edition = "2024"
 description = "A smooth game launcher for Windows"
+# where new versions come from: repository = "https://github.com/OWNER/NAME". Without it the launcher does not look for any
+
+[build-dependencies]
+embed-resource = "3"
 
 [dependencies]
 # no "accessibility": Slint then rebuilds its screen reader tree on every movement, 5 to 10 ms, whenever any program asks for it
@@ -29,7 +33,7 @@ strip = true
 version = "0.62"
 features = [
   "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D12",
-  "Win32_Graphics_Dxgi", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Media_Audio", "Win32_Graphics_Dxgi_Common", "Win32_Media_MediaFoundation", "Win32_Networking_WinInet", "Win32_Security", "Win32_Security_Credentials",
+  "Win32_Graphics_Dxgi", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Media_Audio", "Win32_Graphics_Dxgi_Common", "Win32_Media_MediaFoundation", "Win32_Networking_WinInet", "Win32_Security", "Win32_Security_Credentials", "Win32_Security_Cryptography",
   "Win32_System_Com", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_System_Com_StructuredStorage", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Variant",
   "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging",
 ]

@@ -74,12 +74,14 @@ pub struct Settings {
     pub starts: u8,
     pub pad_full: bool,
     pub tray: bool,
+    /// Look for a newer launcher at every start.
+    pub updates: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new(), sort: Default::default(), edge: 0, shine: false, while_playing: 0, trailers: true, trailer_delay: 1., keep_trailers: false, music: true, music_volume: 0.3,
             accent: -1, cover: 172., row: 210., names: true, hours: true, blur: 50., dark: 0.72, size: 1., speed: 1., calm: None, orbit: true, camera: 1, clicks: false, look_at_start: true, grid_first: [false; 3],
-            keys: BTreeMap::new(), pads: BTreeMap::new(), icons: 0, repeat_after: 0.38, repeat_every: 0.09, rumble: false, starts: 0, pad_full: false, tray: false }
+            keys: BTreeMap::new(), pads: BTreeMap::new(), icons: 0, repeat_after: 0.38, repeat_every: 0.09, rumble: false, starts: 0, pad_full: false, tray: false, updates: true }
     }
 }
 /// Where the window was, in physical pixels, when it was neither maximized nor full screen.
@@ -146,9 +148,29 @@ pub fn log(s: &str) {
     if let Ok(mut f) = LOG.try_lock() && let Some(f) = f.as_mut() { let _ = f.write_all(line.as_bytes()); }
 }
 
-/// True for the first copy, which then calls `again` each time someone starts another. Other copies get false.
-pub fn only_copy(again: impl Fn() + Send + 'static) -> bool {
-    let name = HSTRING::from(format!("Local\\Gameluncher {}", dir().display().to_string().to_lowercase().replace('\\', "/")));
+fn signal(what: &str) -> HSTRING { HSTRING::from(format!("Local\\Gameluncher{what} {}", dir().display().to_string().to_lowercase().replace('\\', "/"))) }
+/// Asks a running launcher to save and end, and waits until it has. For the installer.
+pub fn ask_to_leave() {
+    unsafe {
+        for _ in 0..80 {
+            let Ok(e) = OpenEventW(EVENT_MODIFY_STATE, false, &signal(" leave")) else { return };
+            let _ = SetEvent(e);
+            let _ = CloseHandle(e);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+}
+/// Deletes what the launcher made in this folder, and the folder itself only if nothing else is in it.
+pub fn erase(dir: &Path) {
+    for d in ["art", "cache", "sessions", "themes", "tools", "restore", "replaced", "update"] { let _ = fs::remove_dir_all(dir.join(d)); }
+    for f in ["library", "settings"] { for e in ["json", "bak", "new"] { let _ = fs::remove_file(dir.join(f).with_extension(e)); } }
+    for f in ["programs.bin", "log.txt", "log.old.txt"] { let _ = fs::remove_file(dir.join(f)); }
+    let _ = fs::remove_dir(dir);
+}
+
+/// True for the first copy, which then calls `again` each time someone starts another, and `leave` when the installer needs it gone. Other copies get false.
+pub fn only_copy(again: impl Fn() + Send + 'static, leave: impl Fn() + Send + 'static) -> bool {
+    let name = signal("");
     unsafe {
         let Ok(e) = CreateEventW(None, false, false, &name) else { return true };
         if GetLastError() == ERROR_ALREADY_EXISTS {
@@ -156,8 +178,8 @@ pub fn only_copy(again: impl Fn() + Send + 'static) -> bool {
             let _ = SetEvent(e);
             return false;
         }
-        let e = e.0 as usize;
-        std::thread::spawn(move || while WaitForSingleObject(HANDLE(e as _), INFINITE) == WAIT_OBJECT_0 { again() });
+        let two = [e, CreateEventW(None, false, false, &signal(" leave")).unwrap_or(e)].map(|h| h.0 as usize);
+        std::thread::spawn(move || loop { match WaitForMultipleObjects(&two.map(|h| HANDLE(h as _)), false, INFINITE).0 { 0 => again(), 1 => leave(), _ => break } });
     }
     true
 }

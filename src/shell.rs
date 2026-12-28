@@ -65,6 +65,7 @@ pub fn sound(n: usize) { unsafe { let _ = PlaySoundW(PCWSTR(SOUNDS[n].as_ptr().c
 // ---- the taskbar's list
 /// The last games, startable from a right click on the taskbar button.
 pub fn jump_list(games: Vec<(u32, String, Option<PathBuf>)>) {
+    if games.is_empty() { return } // Windows takes no empty list
     std::thread::spawn(move || if let Err(e) = unsafe { jumps(&games) } { data::log(&format!("the taskbar's list: {e}")) });
 }
 unsafe fn jumps(games: &[(u32, String, Option<PathBuf>)]) -> windows::core::Result<()> {
@@ -90,6 +91,9 @@ unsafe fn jumps(games: &[(u32, String, Option<PathBuf>)]) -> windows::core::Resu
     }
 }
 
+/// For the uninstaller.
+pub fn no_jump_list() { unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); if let Ok(l) = CoCreateInstance::<_, ICustomDestinationList>(&DestinationList, None, CLSCTX_INPROC_SERVER) { let _ = l.DeleteList(None); } } }
+
 // ---- the tray icon, on a thread of its own
 static TRAY: Mutex<Option<u32>> = Mutex::new(None);
 const CLICK: u32 = WM_APP + 1;
@@ -106,6 +110,15 @@ pub fn tray(on: bool) {
 }
 /// The launcher's own icon, 1 in the exe.
 pub fn icon() -> HICON { unsafe { GetModuleHandleW(None).and_then(|m| LoadIconW(Some(m.into()), PCWSTR(1 as _))).or_else(|_| LoadIconW(None, IDI_APPLICATION)).unwrap_or_default() } }
+/// The icon in the title bar and on the taskbar, each drawn for its own size.
+pub fn window_icon(win: isize) {
+    unsafe {
+        let Ok(me) = GetModuleHandleW(None) else { return };
+        for (kind, w, h) in [(ICON_BIG, SM_CXICON, SM_CYICON), (ICON_SMALL, SM_CXSMICON, SM_CYSMICON)] {
+            if let Ok(i) = LoadImageW(Some(me.into()), PCWSTR(1 as _), IMAGE_ICON, GetSystemMetrics(w), GetSystemMetrics(h), LR_SHARED) { SendMessageW(HWND(win as _), WM_SETICON, Some(WPARAM(kind as usize)), Some(LPARAM(i.0 as isize))); }
+        }
+    }
+}
 unsafe fn tray_loop() -> windows::core::Result<()> {
     unsafe {
         let me = GetModuleHandleW(None)?;

@@ -131,6 +131,18 @@ impl App {
         }
         self.dress_settings();
     }
+    /// A theme of the player's own to change, starting as this one.
+    pub fn copy_theme(&mut self, key: &str) {
+        let (Some(t), home) = (self.themes.get(key), data::dir().join("themes")) else { return };
+        let to = (1..).map(|n| home.join(if n == 1 { format!("my-{key}") } else { format!("my-{key}-{n}") })).find(|p| !p.exists()).unwrap();
+        let named = || -> std::io::Result<()> {
+            copy(&t.dir, &to)?;
+            let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(to.join("theme.json"))?)?;
+            (v["name"], v["maker"], v["version"]) = (format!("My {}", t.info.name).into(), "me".into(), "1".into());
+            std::fs::write(to.join("theme.json"), serde_json::to_vec_pretty(&v)?)
+        };
+        match named() { Ok(()) => { shell::open(&to); self.reload_themes(); self.say("Change its files, then press Reload") } Err(e) => self.say(&format!("It could not be copied: {e}")) }
+    }
     pub fn remove_theme(&mut self, name: &str) {
         let Some(t) = self.themes.get(name).filter(|t| !t.ours) else { return };
         if let Err(e) = std::fs::remove_dir_all(&t.dir) { return self.say(&format!("It could not be removed: {e}")) }
@@ -154,6 +166,18 @@ mod tests {
     use super::*;
     #[test]
     fn every_theme_loads() { for (n, t) in all() { if let Err(e) = load(&t.dir) { panic!("{n}:\n{e}") } } }
+    /// The guide's example is what people copy first, so it has to work.
+    #[test]
+    fn the_guides_example_loads() {
+        let text = std::fs::read_to_string(root().join("docs/theme-guide.txt")).unwrap().replace("\r\n", "\n");
+        let part = |name: &str| text.split(&format!("----- {name} -----\n")).nth(1).unwrap().split("\n----- end -----").next().unwrap().to_string();
+        let d = std::env::temp_dir().join(format!("gameluncher-guide-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for f in ["theme.json", "theme.slint"] { std::fs::write(d.join(f), part(f)).unwrap() }
+        let r = load(&d).map(|_| ());
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(r, Ok(()));
+    }
     #[test]
     fn themes_stay_in_their_folder() {
         for ok in ["import \"fonts/a.ttf\";", "import { App } from \"@launcher/app.slint\";", "text: \"Loading... 1:20\";", "// see https://slint.dev \"../x\"\ntext: \"a/b\";", "text: \"/\";"] { assert_eq!(words(ok), Ok(()), "{ok}") }
