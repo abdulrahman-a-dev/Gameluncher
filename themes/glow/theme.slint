@@ -1,5 +1,6 @@
 import "fonts/onest.ttf";
 import { App, Move, Game, Place, Backdrop, Keys, Hint } from "@launcher/app.slint";
+import { Bar, Notice, Popups, Empty } from "@launcher/parts.slint";
 export { App }
 
 component Cover {
@@ -13,54 +14,62 @@ component Cover {
     opacity: game.shown ? 1 : 0;
     visible: self.opacity > 0;
     animate opacity { duration: game.shown ? 380ms : 240ms; delay: game.shown ? 90ms : 0ms; easing: game.shown ? Move.ease : ease-in; }
+    // a game that was just added rises into place
+    property <float> up: 0;
+    init => { up = 1; }
+    animate up { duration: game.fresh ? 700ms : 0ms; easing: Move.spring; }
     transform-scale: game.shown ? 1 : 0.86;
     animate transform-scale { duration: game.shown ? 380ms : 240ms; delay: game.shown ? 90ms : 0ms; easing: game.shown ? Move.ease : ease-in; }
 
-    if App.full: Image {
-        source: light >= 0 ? game.bloom : @image-url("");
-        width: root.width * 1.6; height: high * 1.4;
-        x: (root.width - self.width) / 2; y: (high - self.height) / 2;
-        opacity: lit ? App.bloom-light : 0;
-        animate opacity { duration: lit ? 0ms : App.fast ? 100ms : 220ms; }
-        transform-scale: 1.055 * App.bloom-size;
-    }
-    grow := Rectangle {
-        y: 0px; height: high;
-        transform-scale: on ? 1.055 : 1;
-        animate transform-scale { duration: App.fast ? 120ms : App.full ? 450ms : 350ms; easing: App.fast ? Move.ease : Move.spring; }
-        if !(App.full && on): Rectangle {
-            border-radius: 12px;
-            background: #000;
-            drop-shadow-color: on ? game.glow.with-alpha(0.5) : #0007;
-            drop-shadow-blur: on ? 50px : 26px;
-            drop-shadow-offset-y: on ? 18px : 10px;
-            animate drop-shadow-color, drop-shadow-blur, drop-shadow-offset-y { duration: App.fast ? 100ms : 300ms; easing: Move.css; }
+    Rectangle {
+        y: (1 - up) * 60px;
+        transform-scale: 0.85 + 0.15 * up; opacity: up;
+        if App.full: Image {
+            source: light >= 0 ? game.bloom : @image-url("");
+            width: root.width * 1.6; height: high * 1.4;
+            x: (root.width - self.width) / 2; y: (high - self.height) / 2;
+            opacity: lit ? App.bloom-light : 0;
+            animate opacity { duration: lit ? 0ms : App.fast ? 100ms : 220ms; }
+            transform-scale: 1.055 * App.bloom-size;
         }
-        Rectangle {
-            border-radius: 12px;
-            clip: true;
-            Image { source: game.cover; width: 100%; height: 100%; image-fit: cover; }
+        grow := Rectangle {
+            y: 0px; height: high;
+            transform-scale: on ? 1.055 : 1;
+            animate transform-scale { duration: App.fast ? 120ms : App.full ? 450ms : 350ms; easing: App.fast ? Move.ease : Move.spring; }
+            if !(App.full && on): Rectangle {
+                border-radius: 12px;
+                background: #000;
+                drop-shadow-color: on ? game.glow.with-alpha(0.5) : #0007;
+                drop-shadow-blur: on ? 50px : 26px;
+                drop-shadow-offset-y: on ? 18px : 10px;
+                animate drop-shadow-color, drop-shadow-blur, drop-shadow-offset-y { duration: App.fast ? 100ms : 300ms; easing: Move.css; }
+            }
+            Rectangle {
+                border-radius: 12px;
+                clip: true;
+                Image { source: game.cover; width: 100%; height: 100%; image-fit: cover; }
+            }
         }
-    }
-    if App.full: Image {
-        source: light >= 0 ? App.rims[light] : @image-url("");
-        x: -App.rim-margin; y: -App.rim-margin;
-        width: root.width + 2 * App.rim-margin; height: high + 2 * App.rim-margin;
-        opacity: lit ? 1 : 0;
-        animate opacity { duration: lit ? 0ms : App.fast ? 100ms : 220ms; }
-        transform-scale: 1.055;
-    }
-    Text {
-        y: high + (App.full ? 26px : 14px);
-        width: 100%;
-        text: game.name; color: #eef0f3; overflow: elide;
-        font-size: App.full ? 19px : 15px; font-weight: 600;
-    }
-    Text {
-        y: high + (App.full ? 52.6px : 35px);
-        width: 100%;
-        text: game.line; color: #a3aab4; overflow: elide;
-        font-size: App.full ? 16px : 13.5px;
+        if App.full: Image {
+            source: light >= 0 ? App.rims[light] : @image-url("");
+            x: -App.rim-margin; y: -App.rim-margin;
+            width: root.width + 2 * App.rim-margin; height: high + 2 * App.rim-margin;
+            opacity: lit ? 1 : 0;
+            animate opacity { duration: lit ? 0ms : App.fast ? 100ms : 220ms; }
+            transform-scale: 1.055;
+        }
+        Text {
+            y: high + (App.full ? 26px : 14px);
+            width: 100%;
+            text: game.name; color: #eef0f3; overflow: elide;
+            font-size: App.full ? 19px : 15px; font-weight: 600;
+        }
+        Text {
+            y: high + (App.full ? 52.6px : 35px);
+            width: 100%;
+            text: game.line; color: #a3aab4; overflow: elide;
+            font-size: App.full ? 16px : 13.5px;
+        }
     }
     TouchArea {
         y: 0px; height: high;
@@ -109,18 +118,18 @@ export component Theme inherits Window {
         }
     }
 
+    if App.library-empty: Empty { width: 100%; height: 100%; }
     if !App.full: Rectangle {
-        y: parent.height - 80px; height: 56px; width: 300px;
+        y: parent.height - 80px; height: 56px; width: bar.preferred-width + 16px;
         border-radius: 18px; background: #1b1f25f2;
         drop-shadow-blur: 40px; drop-shadow-offset-y: 14px; drop-shadow-color: #0009;
-        Rectangle {
-            x: 8px; y: 8px; width: parent.width - 16px; height: 40px; border-radius: 10px; background: #ffffff14;
-            Text { x: 14px; text: App.query == "" ? "Search" : App.query; color: App.query == "" ? #a3aab4 : #eef0f3; }
-        }
+        bar := Bar { x: 8px; y: 8px; width: self.preferred-width; }
     }
+    Notice { x: (parent.width - self.width) / 2; y: parent.height - (App.full ? 110px : 140px); }
     if App.full: HorizontalLayout {
         x: parent.width - self.preferred-width - 48px; y: parent.height - 54px; spacing: 22px; height: 28px; width: self.preferred-width;
         Hint { letter: "A"; text: "Open"; } Hint { letter: "B"; text: "Back"; } Hint { letter: "Y"; text: "Leave full screen"; }
     }
+    Popups { width: 100%; height: 100%; }
     Keys {}
 }

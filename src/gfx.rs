@@ -136,6 +136,12 @@ pub fn open(path: &Path) -> Option<RgbaImage> {
     image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok().map(|i| i.into_rgba8())
 }
 
+/// Stands in for a cover that does not exist: a quiet color that belongs to the name.
+pub fn plain(name: &str) -> RgbaImage {
+    let h = name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 360;
+    RgbaImage::from_fn(60, 90, |_, y| { let c = hsl(h as f32, 0.35, 0.30 - 0.16 * y as f32 / 90.); image::Rgba([(c[0] * 255.) as u8, (c[1] * 255.) as u8, (c[2] * 255.) as u8, 255]) })
+}
+
 /// Like CSS `object-fit: cover`.
 pub fn fill(p: &RgbaImage, w: u32, h: u32) -> RgbaImage {
     let k = (p.width() as f32 / w as f32).min(p.height() as f32 / h as f32);

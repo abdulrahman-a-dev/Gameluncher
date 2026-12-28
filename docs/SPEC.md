@@ -224,6 +224,8 @@ Closing plays the same thing backwards in 560 ms, ending on the same slice.
 
 - In normal mode a pop-up grows out of the button that opened it, from 20% size to full in 550 ms (spring), and shrinks back in 300 ms; the screen behind darkens to 60% black in 300 ms. In full screen it rises from the bottom in 600 ms (ease). A click outside, the X, Esc or B closes it.
 - **Add games** lists everything found. "Ready" games need nothing. "Not sure" games come first and must be answered. The button says "Choose for 2 more", then "Add all 5". Rows rise in one after another, 120 ms apart.
+  - Added while building (proposed): pointing at "Ready" or "Not sure" shows **Leave out**, and a game left out is not offered again. The bottom of the pop-up, always in view, holds the game folders (click to take one off), folders found on this PC to add with one click, and "Choose a folder". The Add games button in the bar shows how many new games wait.
+  - Dropping an exe, shortcut, Steam shortcut or game folder adds it at once and selects it; an unsure one opens the pop-up; a folder with several games in it becomes a game folder. A short message says what happened.
 - **Edit** (owner; it replaces "Change art") is one pop-up titled "Edit <game>" with tabs **Background, Cover, Logo, Music**. Art tabs show the **real pixel size** under each picture; the chosen one has an accent outline.
 - **Music tab:** a search box already filled with "<name> soundtrack" that searches on opening; typing anything else works too. Results show picture, title, channel, length and views, everything YouTube returns. **Listen** plays one inside the pop-up (the trailer pauses; closing stops it). **Download** saves that one as the game's music, and the pop-up shows which is chosen.
 - In the mockup the search is real and the download is faked. The app uses yt-dlp for search and download, and plays the audio itself.
@@ -416,7 +418,7 @@ Suggested crates (proposed, check current versions): `slint`, `slint-interpreter
 | Memory, trailer playing | under 300 MB | 234 MB |
 | Memory while playing a game | under 15 MB, processor near 0% | 1.8 MB, empty stand-in; measure again with the real watcher |
 | Opening the launcher | under 1 second | first picture 0.54 s, all covers 0.99 s |
-| Scanning the 32 folders | right exe or "Not sure", never a wrong "Ready" | step 2 |
+| Scanning the 32 folders | right exe or "Not sure", never a wrong "Ready" | passed (test `the_owners_games`) |
 
 **Still to smooth out (step 4):** one stutter the first time something is used: first search letter 43 ms, switching screens 33 to 45 ms, first slice opening 20 and 29 ms (the second is the video player starting, make it earlier). Later uses are smooth.
 
@@ -424,7 +426,7 @@ Suggested crates (proposed, check current versions): `slint`, `slint-interpreter
 
 0. **Proof (done 2026-12-28, passed).** One window, 50 covers, a theme loaded from a file, the full screen light border, the gliding search, holding a direction with the gliding camera, the slice widening, one trailer with sound. Measure every target. **If Slint misses them, stop and talk to the owner.**
 1. App skeleton: window, data folder, settings, single instance, logging. (done 2026-12-28; data is in `%APPDATA%\Gameluncher`, or the folder in `GAMELUNCHER_DATA`)
-2. Scanning, adding, library, search, Steam, drag and drop, first run.
+2. Scanning, adding, library, search, Steam, drag and drop, first run. (done 2026-12-28; the owner's folders give 30 games, 4 of them "Not sure", plus 10 from Steam)
 3. Art and the Edit pop-up.
 4. Glow, then Slices, then Names; full screen; keyboard, mouse and controller.
 5. Play, watcher, playtime, Playnite copy.

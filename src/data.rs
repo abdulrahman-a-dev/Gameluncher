@@ -1,7 +1,7 @@
 //! The data folder: files saved safely, the log, and "only one copy runs".
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{fs, io::{self, Write}, path::{Path, PathBuf}, sync::{Mutex, OnceLock}};
-use windows::{Win32::{Foundation::*, System::{SystemInformation::GetLocalTime, Threading::*}, UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow}}, core::HSTRING};
+use windows::{Win32::{Foundation::*, System::{SystemInformation::{GetLocalTime, GetSystemTime}, Threading::*}, UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow}}, core::HSTRING};
 
 /// `%APPDATA%\Gameluncher`, or the folder in GAMELUNCHER_DATA (tests, a portable copy).
 pub fn dir() -> &'static Path {
@@ -25,10 +25,11 @@ pub struct Settings {
     pub window: Option<Place>,
     pub full: bool,
     pub selected: String,
+    pub sort: crate::library::Sort,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new() }
+        Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new(), sort: Default::default() }
     }
 }
 /// Where the window was, in physical pixels, when it was neither maximized nor full screen.
@@ -56,6 +57,20 @@ pub fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
         }
     }
     T::default()
+}
+
+/// Seconds since 1970.
+pub fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64) }
+/// Which day that was here: two times with a midnight between them differ by one.
+pub fn day(t: i64) -> i64 {
+    static SHIFT: OnceLock<i64> = OnceLock::new();
+    // shortcut: today's distance to UTC also for old dates, an hour off across summer time
+    let shift = SHIFT.get_or_init(|| unsafe {
+        let (l, u) = (GetLocalTime(), GetSystemTime());
+        let m = (l.wHour as i64 * 60 + l.wMinute as i64) - (u.wHour as i64 * 60 + u.wMinute as i64) + if l.wDay == u.wDay { 0 } else if l.wDay == u.wDay + 1 || l.wDay == 1 && u.wDay > 2 { 1440 } else { -1440 };
+        (m + 7).div_euclid(15) * 900
+    });
+    (t + shift).div_euclid(86400)
 }
 
 static LOG: Mutex<Option<fs::File>> = Mutex::new(None);

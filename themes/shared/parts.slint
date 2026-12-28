@@ -1,0 +1,231 @@
+// The bar, buttons and pop-ups. A theme sets its own colors and corners in `Look` and places these where it wants.
+import { App, Move, Find } from "app.slint";
+
+export global Look {
+    in-out property <color> back: #0d0f12;
+    in-out property <color> ink: #eef0f3;
+    in-out property <color> quiet: #a3aab4;
+    in-out property <color> card: #171a1f;
+    in-out property <color> line: #ffffff1c;
+    in-out property <color> fill: #ffffff14;
+    in-out property <color> fill-over: #ffffff26;
+    in-out property <length> corner: 10px;      // buttons
+    in-out property <length> card-corner: 22px; // pop-ups
+    out property <color> accent: App.library-empty ? #8dbdec : App.games[App.selected].accent;
+    out property <color> on-accent: App.library-empty ? #0b0d10 : App.games[App.selected].on-accent;
+}
+
+export component Btn {
+    in property <string> text;
+    in property <bool> main;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    in property <int> badge;
+    callback clicked;
+    out property <length> mid-x: self.absolute-position.x + self.width / 2;
+    out property <length> mid-y: self.absolute-position.y + self.height / 2;
+    height: App.full ? 54px : 40px;
+    min-width: label.preferred-width + (App.full ? 48px : 32px) + (badge > 0 ? 24px : 0px);
+    max-width: self.min-width;
+    opacity: enabled ? 1 : 0.45;
+    Rectangle {
+        border-radius: Look.corner;
+        background: on ? Look.ink : main ? (touch.has-hover && enabled ? Look.accent.brighter(8%) : Look.accent) : touch.has-hover ? Look.fill-over : Look.fill;
+        animate background { duration: 150ms; }
+        transform-scale: touch.pressed && enabled ? 0.97 : 1;
+        animate transform-scale { duration: 150ms; }
+        label := Text {
+            x: badge > 0 ? 16px : (parent.width - self.width) / 2;
+            text: root.text; font-size: App.full ? 19px : 15px; font-weight: main ? 700 : 500;
+            color: on ? Look.back : main ? Look.on-accent : Look.ink;
+        }
+        if badge > 0: Rectangle {
+            x: parent.width - 32px; width: 20px; height: 20px; border-radius: 10px; background: Look.accent;
+            Text { text: badge; font-size: 12px; font-weight: 700; color: Look.on-accent; }
+        }
+    }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+component Act inherits Btn {
+    in property <string> does;
+    clicked => { App.action(does, self.mid-x, self.mid-y); }
+}
+
+export component Bar {
+    preferred-width: row.preferred-width;
+    height: 40px;
+    property <bool> choosing;
+    property <[string]> sorts: ["Last played", "Name", "Playtime"];
+    // a click anywhere else closes the list
+    if choosing: TouchArea { x: -4000px; y: -4000px; width: 8000px; height: 8000px; clicked => { choosing = false; } }
+    row := HorizontalLayout {
+        spacing: 8px;
+        Rectangle {
+            width: 210px; height: 40px; border-radius: Look.corner; background: Look.fill; clip: true;
+            words := Text {
+                x: Math.min(14px, 210px - 14px - self.width); text: App.query == "" ? "Search" : App.query; color: App.query == "" ? Look.quiet : Look.ink;
+            }
+            if App.query != "": Rectangle { x: words.x + words.width + 2px; width: 1.5px; height: 18px; background: Look.ink; }
+        }
+        sort := Rectangle {
+            width: 124px; height: 40px; border-radius: Look.corner; background: pick.has-hover ? Look.fill-over : Look.fill;
+            animate background { duration: 150ms; }
+            Text { x: 14px; text: sorts[App.sort]; color: Look.ink; }
+            Path { x: parent.width - 21px; width: 9px; height: 5px; stroke: Look.ink; stroke-width: 1.8px; commands: "M 0 0 L 4.5 5 L 9 0"; }
+            pick := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { choosing = !choosing; } }
+        }
+        Act { text: "Favorites"; does: "favorites"; on: App.show == 1; }
+        Act { text: "Hidden"; does: "hidden"; on: App.show == 2; }
+        Act { text: "Add games"; does: "add"; badge: App.new-games; }
+        Act { text: "Settings"; does: "settings"; }
+        Act { text: "Full screen"; does: "full"; }
+    }
+    list := Rectangle {
+        x: sort.x; width: 150px; height: 128px; y: choosing ? -140px : -128px;
+        opacity: choosing ? 1 : 0; visible: self.opacity > 0;
+        animate y, opacity { duration: 200ms; easing: Move.ease; }
+        border-radius: Look.corner + 4px; background: Look.card;
+        drop-shadow-blur: 30px; drop-shadow-offset-y: 10px; drop-shadow-color: #0009;
+        for name[i] in sorts: Rectangle {
+            x: 4px; y: 4px + i * 40px; width: parent.width - 8px; height: 40px; border-radius: Look.corner;
+            background: one.has-hover ? Look.fill-over : App.sort == i ? Look.fill : transparent;
+            Text { x: 10px; text: name; color: Look.ink; }
+            one := TouchArea { enabled: choosing; mouse-cursor: MouseCursor.pointer; clicked => { choosing = false; App.sort-by(i); } }
+        }
+    }
+}
+
+export component Notice inherits Rectangle {
+    width: words.preferred-width + 40px; height: 44px;
+    border-radius: Look.corner + 4px; background: Look.card;
+    drop-shadow-blur: 30px; drop-shadow-offset-y: 10px; drop-shadow-color: #0009;
+    opacity: App.notice-on ? 1 : 0; visible: self.opacity > 0;
+    animate opacity { duration: 300ms; easing: Move.ease; }
+    words := Text { text: App.notice; color: Look.ink; }
+}
+
+// a row that rises into place, one after another
+component Rise inherits Rectangle {
+    in property <int> index;
+    property <float> up;
+    init => { up = 1; }
+    animate up { duration: 450ms; delay: 250ms + Math.min(index, 8) * 120ms; easing: Move.ease; }
+    opacity: up;
+    Rectangle { y: (1 - up) * 60px; @children }
+}
+
+component FindRow inherits Rise {
+    in property <Find> find;
+    property <bool> out: find.answer == -2;
+    property <length> pad: find.ready ? 0px : 16px;
+    height: box.preferred-height + (find.ready ? 0px : 12px);
+    Rectangle {
+        height: parent.height - (find.ready ? 0px : 12px); y: 0px;
+        background: find.ready ? transparent : Look.fill; border-radius: find.ready ? 0px : 14px;
+        if find.ready: Rectangle { y: 0px; height: 1px; background: Look.line; }
+        over := TouchArea {}
+        box := VerticalLayout {
+            padding: pad; padding-top: find.ready ? 14px : 16px; padding-bottom: self.padding-top;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 20px;
+                Text { text: find.name; color: Look.ink; font-weight: 700; horizontal-stretch: 1; overflow: elide; opacity: out ? 0.45 : 1; }
+                Text {
+                    text: out ? "Put back" : over.has-hover || leave.has-hover ? "Leave out" : find.ready ? "Ready" : "Not sure";
+                    color: Look.ink; font-weight: leave.has-hover ? 700 : 500; horizontal-stretch: 0;
+                    leave := TouchArea { x: -12px; y: -10px; width: parent.width + 24px; height: parent.height + 20px; mouse-cursor: MouseCursor.pointer; clicked => { App.pick(root.index, -2); } }
+                }
+            }
+            Text { text: out ? "Left out, and not offered again" : find.note; color: Look.quiet; font-size: App.full ? 17px : 13.5px; overflow: elide; }
+            if find.answers.length > 0 && !out: FlexboxLayout {
+                padding-top: 10px; spacing: 8px;
+                for name[k] in find.answers: Btn { text: name; on: find.answer == k; clicked => { App.pick(root.index, k); } }
+            }
+        }
+    }
+}
+
+component AddGames inherits VerticalLayout {
+    Text { text: App.add-title; font-size: App.full ? 32px : 26px; font-weight: 700; letter-spacing: -0.26px; color: Look.ink; }
+    Text { text: "You can also drop a shortcut or game file anywhere in the launcher."; color: Look.quiet; wrap: word-wrap; }
+    Rectangle { height: 22px; }
+    for find[i] in App.finds: FindRow { find: find; index: i; }
+}
+// stays in view under a long list
+component AddFoot inherits VerticalLayout {
+    padding-top: 20px;
+    HorizontalLayout {
+        spacing: 20px;
+        VerticalLayout {
+            spacing: 8px; horizontal-stretch: 1; alignment: end;
+            Text { text: "Game folders"; color: Look.quiet; font-size: App.full ? 17px : 13.5px; }
+            FlexboxLayout {
+                spacing: 8px;
+                for name[i] in App.folders: Btn { text: name + "   ×"; clicked => { App.folder(i); } }
+                for name[i] in App.likely: Btn { text: "+   " + name; clicked => { App.folder(App.folders.length + i); } }
+                Btn { text: "Choose a folder"; clicked => { App.action("folder", self.mid-x, self.mid-y); } }
+            }
+        }
+        VerticalLayout {
+            alignment: end; horizontal-stretch: 0; min-width: App.finds.length > 0 ? (App.full ? 230px : 170px) : 0px;
+            if App.finds.length > 0: HorizontalLayout { alignment: end; Btn { main: true; text: App.add-button; enabled: App.add-ready; clicked => { App.action("add-all", 0px, 0px); } } }
+        }
+    }
+}
+
+// covers the whole window: darkens it and holds the open pop-up
+export component Popups inherits Rectangle {
+    property <bool> on: App.popup-on;
+    property <float> t: on ? 1 : 0;
+    animate t { duration: on ? (App.full ? 600ms : 550ms) : 300ms; easing: on && !App.full ? Move.spring : Move.ease; }
+    property <float> shade: on ? 1 : 0;
+    animate shade { duration: 300ms; easing: Move.ease; }
+    visible: shade > 0;
+    Rectangle { background: #000; opacity: shade * 0.6; }
+    TouchArea { enabled: on; clicked => { App.action("close", 0px, 0px); } scroll-event(e) => { return EventResult.accept; } }
+    panel := Rectangle {
+        property <length> pad-x: App.full ? 64px : 36px;
+        property <length> pad-y: App.full ? 44px : 32px;
+        property <bool> foot-on: App.popup == "add";
+        width: App.full ? root.width : Math.min(980px, root.width * 0.92);
+        height: Math.min(inside.preferred-height + foot.preferred-height, root.height * (App.full ? 0.88 : 0.9));
+        x: (root.width - self.width) / 2 + (App.full ? 0px : (App.popup-x - root.width / 2) * (1 - t));
+        y: App.full ? root.height - self.height * t : (root.height - self.height) / 2 + (App.popup-y - root.height / 2) * (1 - t);
+        transform-scale: App.full ? 1 : 0.2 + 0.8 * t;
+        opacity: App.full ? 1 : shade;
+        border-radius: Look.card-corner;
+        background: Look.card;
+        drop-shadow-blur: 120px; drop-shadow-offset-y: 40px; drop-shadow-color: #000a;
+        TouchArea {}
+        Flickable {
+            y: 0px; height: parent.height - foot.height;
+            mouse-drag-pan-enabled: false;
+            content-height: inside.preferred-height;
+            inside := VerticalLayout {
+                width: panel.width;
+                padding-left: panel.pad-x; padding-right: panel.pad-x; padding-top: panel.pad-y; padding-bottom: panel.foot-on ? 0px : panel.pad-y;
+                if App.popup == "add" && shade > 0: AddGames {}
+            }
+        }
+        foot := VerticalLayout {
+            y: parent.height - self.height; width: panel.width; height: self.preferred-height;
+            padding-left: panel.pad-x; padding-right: panel.pad-x; padding-bottom: panel.foot-on ? panel.pad-y : 0px;
+            if panel.foot-on && shade > 0: AddFoot {}
+        }
+        Rectangle {
+            x: parent.width - 56px; y: 16px; width: 40px; height: 40px; border-radius: 20px;
+            background: shut.has-hover ? #000 : #000a;
+            Path { width: 13px; height: 13px; stroke: #fff; stroke-width: 1.8px; commands: "M 0 0 L 13 13 M 13 0 L 0 13"; }
+            shut := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.action("close", 0px, 0px); } }
+        }
+    }
+}
+
+// what an empty library shows instead of a blank window
+export component Empty inherits VerticalLayout {
+    alignment: center; spacing: 18px;
+    Text { text: "No games yet"; color: Look.ink; font-size: 34px; font-weight: 700; horizontal-alignment: center; }
+    Text { text: "Choose the folders you keep games in, or drop a game here."; color: Look.quiet; font-size: 17px; horizontal-alignment: center; }
+    HorizontalLayout { alignment: center; Act { text: "Add games"; does: "add"; } }
+}

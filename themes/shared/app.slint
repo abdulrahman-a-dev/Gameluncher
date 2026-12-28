@@ -15,6 +15,16 @@ export struct Game {
     slot: int,          // place in the list; kept while the game is filtered out
     shown: bool,
     jump: bool,         // came back into the list: appear at the new place, do not glide there
+    fresh: bool,        // just added: rise into place
+}
+
+// one game that was found, in the Add games pop-up
+export struct Find {
+    name: string,
+    note: string,       // where it is, or the question
+    ready: bool,
+    answers: [string],
+    answer: int,        // -1 not answered, -2 leave this one out
 }
 
 export struct Place { x: length, y: length, w: length, h: length }
@@ -52,6 +62,31 @@ export global App {
     in property <image> video;
     in property <bool> video-on;
     in property <bool> muted: true;
+
+    // the bar
+    in property <int> sort;              // 0 last played, 1 name, 2 playtime
+    in property <int> show;              // 0 all, 1 favorites, 2 hidden
+    in property <bool> library-empty;
+    in property <string> notice;         // a short message
+    in property <bool> notice-on;
+
+    // pop-ups. `popup` says which one and stays while it closes
+    in property <string> popup;
+    in property <bool> popup-on;
+    in property <length> popup-x;        // the middle of the button that opened it
+    in property <length> popup-y;
+    in property <[Find]> finds;
+    in property <string> add-title;
+    in property <string> add-button;
+    in property <bool> add-ready;
+    in property <int> new-games;
+    in property <[string]> folders;
+    in property <[string]> likely;       // folders to suggest
+
+    callback action(string, length, length);
+    callback sort-by(int);
+    callback pick(int, int);             // row, answer
+    callback folder(int);                // take a folder off the list, or past its end, add a suggested one
 
     callback hover(int);
     callback press(int);

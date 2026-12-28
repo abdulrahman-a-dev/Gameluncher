@@ -1,6 +1,7 @@
 import "fonts/archivo.ttf";
 import "fonts/archivo-condensed.ttf";
 import { App, Move, Game, Place, Keys, Hint } from "@launcher/app.slint";
+import { Look, Notice, Popups, Empty } from "@launcher/parts.slint";
 export { App }
 
 component Button {
@@ -136,5 +137,9 @@ export component Theme inherits Window {
             Image { visible: opening < 0.85; source: App.soft-cover; x: left; width: right - left; height: 100%; }
         }
     }
+    if App.library-empty: Empty { width: 100%; height: 100%; }
+    Notice { x: (parent.width - self.width) / 2; y: parent.height - 110px; }
+    Popups { width: 100%; height: 100%; }
     Keys {}
+    init => { Look.back = #050505; Look.card = #121212; Look.corner = 3px; Look.card-corner = 4px; }
 }

@@ -13,6 +13,7 @@ pub struct Game {
     /// None: started through Steam.
     pub exe: Option<PathBuf>,
     pub steam: Option<u32>,
+    pub args: String,
     pub seconds: u64,
     /// Seconds since 1970, 0 for never.
     pub played: i64,
@@ -33,7 +34,7 @@ pub enum Show { #[default] All, Favorites, Hidden }
 impl Library {
     pub fn add(&mut self, f: &Found, exe: Option<PathBuf>, now: i64) -> u32 {
         self.next = self.next.max(self.games.iter().map(|g| g.id).max().unwrap_or(0)) + 1;
-        self.games.push(Game { id: self.next, name: f.name.clone(), dir: f.dir.clone(), exe, steam: f.steam, added: now, ..Default::default() });
+        self.games.push(Game { id: self.next, name: f.name.clone(), dir: f.dir.clone(), exe, steam: f.steam, args: f.args.clone(), added: now, ..Default::default() });
         self.next
     }
     /// What a scan found that is neither here already nor refused before.
@@ -85,7 +86,7 @@ pub fn when(days: i64) -> String {
 mod tests {
     use super::*;
     const DAY: i64 = 86400;
-    fn found(name: &str, exe: &str) -> Found { Found { name: name.into(), dir: format!("D:\\{name}").into(), exes: vec![exe.into()], ready: true, steam: None } }
+    fn found(name: &str, exe: &str) -> Found { Found { name: name.into(), dir: format!("D:\\{name}").into(), exes: vec![exe.into()], ready: true, steam: None, args: String::new() } }
 
     #[test]
     fn words_match_the_mockup() {

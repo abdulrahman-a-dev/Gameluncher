@@ -9,6 +9,8 @@ pub struct Found {
     pub exes: Vec<PathBuf>,
     pub ready: bool,
     pub steam: Option<u32>,
+    /// From a shortcut: what it passes to the game.
+    pub args: String,
 }
 
 /// Programs that never are the game.
@@ -101,23 +103,97 @@ fn judge_one(name: &str, c: Vec<Exe>) -> (String, Vec<String>, bool) {
 }
 
 /// All games in one of the player's game folders.
-pub fn scan(root: &Path) -> Vec<Found> {
-    let Ok(rd) = fs::read_dir(root) else { return vec![] };
-    let mut found = vec![];
-    for d in rd.flatten().filter(|d| d.file_type().is_ok_and(|t| t.is_dir())) {
-        let (dir, mut exes, mut ids) = (d.path(), vec![], vec![]);
-        walk(&dir, &dir, 0, &mut exes, &mut ids);
-        let games = judge(&d.file_name().to_string_lossy(), exes);
-        let several = games.len() > 1;
-        for (name, paths, ready) in games {
-            let exes: Vec<PathBuf> = paths.iter().map(|p| dir.join(p)).collect();
-            let home = if several { exes[0].parent().unwrap().to_path_buf() } else { dir.clone() };
-            // the id that lies deepest inside this game's own folder, and not in another game's
-            let steam = ids.iter().filter(|(p, _)| p.starts_with(&home) && (!several || home != dir || p.parent() == Some(&*home))).map(|x| x.1).next();
-            found.push(Found { name, dir: home, exes, ready, steam });
-        }
+pub fn scan(root: &Path) -> Vec<Found> { merge_copies(folders(root).iter().flat_map(|d| scan_one(d)).collect()) }
+fn folders(root: &Path) -> Vec<PathBuf> {
+    fs::read_dir(root).into_iter().flatten().flatten().filter(|d| d.file_type().is_ok_and(|t| t.is_dir())).map(|d| d.path()).collect()
+}
+/// The game, or the few games, in a folder that belongs to it.
+pub fn scan_one(dir: &Path) -> Vec<Found> {
+    let (mut exes, mut ids) = (vec![], vec![]);
+    walk(dir, dir, 0, &mut exes, &mut ids);
+    let games = judge(&dir.file_name().unwrap_or_default().to_string_lossy(), exes);
+    let several = games.len() > 1;
+    games.into_iter().map(|(name, paths, ready)| {
+        let exes: Vec<PathBuf> = paths.iter().map(|p| dir.join(p)).collect();
+        let home = if several { exes[0].parent().unwrap().to_path_buf() } else { dir.to_path_buf() };
+        // the id that lies deepest inside this game's own folder, and not in another game's
+        let steam = ids.iter().filter(|(p, _)| p.starts_with(&home) && (!several || home != dir || p.parent() == Some(&*home))).map(|x| x.1).next();
+        Found { name, dir: home, exes, ready, steam, args: String::new() }
+    }).collect()
+}
+
+/// What the player dropped on the window.
+#[derive(Debug, PartialEq)]
+pub enum Dropped { Games(Vec<Found>), Folder(PathBuf), Nothing }
+pub fn dropped(p: &Path) -> Dropped {
+    if p.is_dir() {
+        let has_exe = fs::read_dir(p).into_iter().flatten().flatten().any(|f| f.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")));
+        // a folder with several games below it is a game folder, unless its own exe says it is one game
+        if !has_exe && scan(p).len() > 1 { return Dropped::Folder(p.into()) }
+        return Dropped::Games(scan_one(p));
     }
-    merge_copies(found)
+    let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+    let title = || clean_name(stem.trim_end_matches(" - Shortcut"));
+    match p.extension().map(|e| e.to_string_lossy().to_lowercase()).as_deref() {
+        Some("exe") => Dropped::Games(vec![one_exe(p)]),
+        Some("lnk") => match shortcut(p) {
+            Some((exe, args)) if exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) => Dropped::Games(vec![Found { name: title(), args, ..one_exe(&exe) }]),
+            Some((dir, _)) if dir.is_dir() => dropped(&dir),
+            _ => Dropped::Nothing,
+        },
+        // Steam puts these on the desktop
+        Some("url") => match fs::read(p).ok().and_then(|t| steam_link(&String::from_utf8_lossy(&t))) {
+            Some(id) => Dropped::Games(vec![Found { name: title(), dir: PathBuf::new(), exes: vec![], ready: true, steam: Some(id), args: String::new() }]),
+            None => Dropped::Nothing,
+        },
+        _ => Dropped::Nothing,
+    }
+}
+fn steam_link(text: &str) -> Option<u32> { text.lines().find_map(|l| l.trim().strip_prefix("URL=steam://rungameid/")?.parse().ok()) }
+
+/// One exe the player pointed at: the folder above it that fits its name tells what the game is called.
+fn one_exe(exe: &Path) -> Found {
+    let stem = exe.file_stem().unwrap_or_default().to_string_lossy();
+    let stem = stem.split("-Win").next().unwrap();
+    let parent = exe.parent().unwrap_or(exe);
+    let home = parent.ancestors().take(6).find(|d| d.file_name().is_some_and(|n| {
+        let n = clean_name(&n.to_string_lossy());
+        !["game", "games", "bin", "binaries", "win64"].contains(&norm(&n).as_str()) && fits(stem, &n) > 0
+    }));
+    let mut ids = vec![];
+    if let Some(h) = home { walk(h, h, 0, &mut vec![], &mut ids) }
+    Found {
+        name: home.and_then(|h| h.file_name()).map_or_else(|| clean_name(stem), |n| clean_name(&n.to_string_lossy())),
+        dir: home.unwrap_or(parent).into(), exes: vec![exe.into()], ready: true, steam: ids.first().map(|x| x.1), args: String::new(),
+    }
+}
+
+/// Where a Windows shortcut leads, and what it passes along.
+fn shortcut(p: &Path) -> Option<(PathBuf, String)> {
+    use windows::{Win32::{System::Com::*, UI::Shell::{IShellLinkW, ShellLink}}, core::{HSTRING, Interface}};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        link.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(p), STGM_READ).ok()?;
+        let text = |b: &[u16]| HSTRING::from_wide(&b[..b.iter().position(|c| *c == 0).unwrap_or(b.len())]);
+        let (mut path, mut args) = ([0u16; 1024], [0u16; 1024]);
+        link.GetPath(&mut path, std::ptr::null_mut(), 0).ok()?;
+        let _ = link.GetArguments(&mut args);
+        (path[0] != 0).then(|| (PathBuf::from(text(&path).to_os_string()), text(&args).to_string_lossy()))
+    }
+}
+
+/// Folders on this PC that look like they hold games, to suggest the first time.
+pub fn likely_folders() -> Vec<PathBuf> {
+    ('C'..='Z').flat_map(|d| ["Games", "GOG Games", "Epic Games", "Program Files\\Epic Games", "Program Files (x86)\\GOG Galaxy\\Games"].map(|n| PathBuf::from(format!("{d}:\\{n}")))).filter(|p| p.is_dir()).collect()
+}
+/// Everything: the player's folders and what Steam has installed.
+pub fn everything(roots: &[PathBuf]) -> Vec<Found> {
+    let steam = steam_games();
+    let mut all = merge_copies(roots.iter().flat_map(|r| scan(r)).collect());
+    all.retain(|f| !steam.iter().any(|s| f.dir.starts_with(&s.dir)));
+    all.extend(steam);
+    all
 }
 
 /// The same game in two places is one game, and the player chooses the copy.
@@ -156,9 +232,9 @@ pub fn steam_games() -> Vec<Found> {
             let t = fs::read_to_string(f.path()).unwrap_or_default();
             let one = |k| vdf(&t, k).into_iter().next();
             let (Some(id), Some(name), Some(d)) = (one("appid").and_then(|i| i.parse().ok()), one("name"), one("installdir")) else { continue };
-            // not games: the shared files of Steam, Proton and the Linux runtimes
-            if id == 228980 || name.starts_with("Proton") || name.starts_with("Steam Linux Runtime") || name.starts_with("Steamworks") { continue }
-            out.push(Found { name, dir: apps.join("common").join(d), exes: vec![], ready: true, steam: Some(id) });
+            // not games: the shared files of Steam, Wallpaper Engine, Proton and the Linux runtimes
+            if [228980, 431960].contains(&id) || name.starts_with("Proton") || name.starts_with("Steam Linux Runtime") || name.starts_with("Steamworks") { continue }
+            out.push(Found { name, dir: apps.join("common").join(d), exes: vec![], ready: true, steam: Some(id), args: String::new() });
         }
     }
     out
@@ -246,9 +322,29 @@ mod tests {
     }
     #[test]
     fn two_copies_are_one_game() {
-        let f = |d: &str| Found { name: "Stardew Valley".into(), dir: d.into(), exes: vec![format!("{d}\\Stardew Valley.exe").into()], ready: true, steam: None };
+        let f = |d: &str| Found { name: "Stardew Valley".into(), dir: d.into(), exes: vec![format!("{d}\\Stardew Valley.exe").into()], ready: true, steam: None, args: String::new() };
         let m = merge_copies(vec![f("D:"), f("F:")]);
         assert!(m.len() == 1 && m[0].exes.len() == 2 && !m[0].ready);
+    }
+    #[test]
+    fn dropped_files() {
+        let d = std::env::temp_dir().join(format!("gameluncher-drop-{}", std::process::id()));
+        let game = d.join("Elden-Ring-AnkerGames\\ELDEN RING\\Game");
+        fs::create_dir_all(&game).unwrap();
+        fs::create_dir_all(d.join("CrossCode.v1.4")).unwrap();
+        for f in [game.join("eldenring.exe"), d.join("CrossCode.v1.4\\CrossCode.exe")] { fs::write(f, "").unwrap() }
+        fs::write(game.join("steam_appid.txt"), "1245620").unwrap();
+        fs::write(d.join("Portal 2.url"), "[InternetShortcut]\r\nURL=steam://rungameid/620\r\n").unwrap();
+        let Dropped::Games(g) = dropped(&game.join("eldenring.exe")) else { panic!() };
+        assert_eq!((g[0].name.as_str(), g[0].steam, g[0].ready), ("ELDEN RING", Some(1245620), true));
+        let Dropped::Games(g) = dropped(&d.join("Portal 2.url")) else { panic!() };
+        assert_eq!((g[0].name.as_str(), g[0].steam), ("Portal 2", Some(620)));
+        let Dropped::Games(g) = dropped(&d.join("CrossCode.v1.4")) else { panic!() };
+        assert_eq!((g.len(), g[0].name.as_str()), (1, "CrossCode"));
+        assert_eq!(dropped(&d), Dropped::Folder(d.clone()));
+        fs::write(d.join("notes.txt"), "").unwrap();
+        assert_eq!(dropped(&d.join("notes.txt")), Dropped::Nothing);
+        fs::remove_dir_all(d).unwrap();
     }
     /// `cargo test --release real_folders -- --ignored --nocapture`
     #[test]

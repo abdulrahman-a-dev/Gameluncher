@@ -89,7 +89,7 @@ impl App {
         let s = self.script.as_ref().unwrap();
         let hz = self.inst.window().with_winit_window(|w| w.current_monitor().and_then(|m| m.refresh_rate_millihertz())).flatten().unwrap_or(60000) as f32 / 1000.;
         let period = 1000. / hz;
-        let mut o = format!("window {:?}, screen {hz:.0} Hz ({period:.2} ms), first picture after {:.2} s, all {COUNT} covers after {:.2} s\n", self.inst.window().size(), self.first_frame.unwrap_or(0.), self.pictures_ready.unwrap_or(0.));
+        let mut o = format!("window {:?}, screen {hz:.0} Hz ({period:.2} ms), first picture after {:.2} s, all {} covers after {:.2} s\n", self.inst.window().size(), self.first_frame.unwrap_or(0.), self.games.len(), self.pictures_ready.unwrap_or(0.));
         let card = s.clock.as_ref().map(|c| c.read(&self.g)).unwrap_or_default();
         o += &format!("{:<36}{:>7}{:>6}{:>8}{:>9}{:>8}{:>8}{:>8}{:>8}{:>8}{:>8}{:>8}{:>6}\n", "part (ms)", "frames", "late", "late %", "worst", "wait", "work", "w 99%", "hand", "rest", "card", "c 99%", "MB");
         for (name, shots, mb) in &s.parts {
@@ -110,6 +110,18 @@ impl App {
         let _ = std::fs::write(root().join("data/proof.txt"), &o);
         println!("{o}");
     }
+}
+
+/// 50 made-up games with the mockup's pictures: Steam id, name, hours, days since played.
+pub fn sample() -> Library {
+    const GAMES: [(u32, &str, u64, i64); 18] = [(3489700, "Stellar Blade", 31, 0), (1245620, "Elden Ring", 118, 1), (1621690, "Core Keeper", 46, 2), (764790, "The Messenger", 9, 4), (2322010, "God of War Ragnarök", 27, 7), (1671210, "Deltarune", 14, 8), (1657630, "Slime Rancher 2", 22, 14), (368340, "CrossCode", 38, 21), (108600, "Project Zomboid", 64, 30), (2420110, "Horizon Forbidden West", 17, 31), (606160, "Routine", 5, 60), (1227690, "Severed Steel", 7, 61), (1478500, "Big Walk", 3, 90), (1086940, "Baldur's Gate 3", 1, 370), (413150, "Stardew Valley", 80, 371), (2161700, "Persona 3 Reload", 12, 372), (1623730, "Palworld", 6, 373), (234140, "Mad Max", 2, 374)];
+    let games = (0..50).map(|i| {
+        let (id, name, h, days) = GAMES[i % 18];
+        library::Game { steam: Some(id), name: if i < 18 { name.into() } else { format!("{name} {}", i / 18 + 1) }, seconds: h * 3600, played: data::now() - days * 86400 - (i / 18) as i64 * 400 * 86400, ..Default::default() }
+    }).collect();
+    let mut l = Library::default();
+    l.games = games;
+    l
 }
 
 /// The parts asked for on the command line.
