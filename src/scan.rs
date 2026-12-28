@@ -32,7 +32,7 @@ impl Exe {
     }
 }
 
-fn norm(s: &str) -> String { s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect() }
+pub fn norm(s: &str) -> String { s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect() }
 
 /// How well a file name fits a game name, 0 to 10. "GoWR" fits "God of War Ragnarok" by its initials.
 fn fits(stem: &str, name: &str) -> i32 {

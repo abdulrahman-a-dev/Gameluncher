@@ -2,6 +2,7 @@
 mod app;
 mod data;
 mod gfx;
+mod library;
 mod motion;
 mod scan;
 mod video;
