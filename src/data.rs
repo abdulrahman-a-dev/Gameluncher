@@ -76,12 +76,17 @@ pub struct Settings {
     pub tray: bool,
     /// Look for a newer launcher at every start.
     pub updates: bool,
+    /// Back up saves and the library after every game and at the end; None: in our own folder.
+    pub backup: bool,
+    pub backup_to: Option<PathBuf>,
+    /// Small covers and backgrounds are made sharp by themselves.
+    pub sharpen: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new(), sort: Default::default(), edge: 0, shine: false, while_playing: 0, trailers: true, trailer_delay: 1., keep_trailers: false, music: true, music_volume: 0.3,
             accent: -1, cover: 172., row: 210., names: true, hours: true, blur: 50., dark: 0.72, size: 1., speed: 1., calm: None, orbit: true, camera: 1, clicks: false, look_at_start: true, grid_first: [false; 3],
-            keys: BTreeMap::new(), pads: BTreeMap::new(), icons: 0, repeat_after: 0.38, repeat_every: 0.09, rumble: false, starts: 0, pad_full: false, tray: false, updates: true }
+            keys: BTreeMap::new(), pads: BTreeMap::new(), icons: 0, repeat_after: 0.38, repeat_every: 0.09, rumble: false, starts: 0, pad_full: false, tray: false, updates: true, backup: false, backup_to: None, sharpen: false }
     }
 }
 /// Where the window was, in physical pixels, when it was neither maximized nor full screen.
@@ -116,15 +121,42 @@ pub fn today() -> String { let t = unsafe { GetLocalTime() }; format!("{:04}-{:0
 /// Seconds since 1970.
 pub fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64) }
 /// Which day that was here: two times with a midnight between them differ by one.
-pub fn day(t: i64) -> i64 {
+pub fn day(t: i64) -> i64 { (t + shift()).div_euclid(86400) }
+/// "14:03" here.
+pub fn clock(t: i64) -> String { let m = (t + shift()).rem_euclid(86400) / 60; format!("{}:{:02}", m / 60, m % 60) }
+/// "2026-10-16T12:47:32.06Z" in seconds since 1970.
+pub fn time(t: &str) -> Option<i64> {
+    let n = |a: usize, z: usize| t.get(a..z)?.parse::<i64>().ok();
+    Some(crate::stats::day_of(n(0, 4)?, n(5, 7)?, n(8, 10)?) * 86400 + n(11, 13)? * 3600 + n(14, 16)? * 60 + n(17, 19)?)
+}
+/// What the player trusts us with, kept by Windows itself, never in our files.
+pub fn secret(name: &str) -> Option<String> {
+    use windows::Win32::Security::Credentials::*;
+    unsafe {
+        let mut c = std::ptr::null_mut();
+        CredReadW(&HSTRING::from(name), CRED_TYPE_GENERIC, None, &mut c).ok()?;
+        let s = String::from_utf8_lossy(std::slice::from_raw_parts((*c).CredentialBlob, (*c).CredentialBlobSize as usize)).into_owned();
+        CredFree(c.cast());
+        (!s.is_empty()).then_some(s)
+    }
+}
+/// Empty: forget it.
+pub fn set_secret(name: &str, s: &str) -> Result<(), String> {
+    use windows::{Win32::Security::Credentials::*, core::PWSTR};
+    let (mut n, mut b) = (name.encode_utf16().chain([0]).collect::<Vec<u16>>(), s.trim().as_bytes().to_vec());
+    unsafe {
+        if b.is_empty() { return CredDeleteW(&HSTRING::from(name), CRED_TYPE_GENERIC, None).map_err(|e| e.message()) }
+        CredWriteW(&CREDENTIALW { Type: CRED_TYPE_GENERIC, TargetName: PWSTR(n.as_mut_ptr()), CredentialBlobSize: b.len() as u32, CredentialBlob: b.as_mut_ptr(), Persist: CRED_PERSIST_LOCAL_MACHINE, ..Default::default() }, 0).map_err(|e| e.message())
+    }
+}
+fn shift() -> i64 {
     static SHIFT: OnceLock<i64> = OnceLock::new();
     // shortcut: today's distance to UTC also for old dates, an hour off across summer time
-    let shift = SHIFT.get_or_init(|| unsafe {
+    *SHIFT.get_or_init(|| unsafe {
         let (l, u) = (GetLocalTime(), GetSystemTime());
         let m = (l.wHour as i64 * 60 + l.wMinute as i64) - (u.wHour as i64 * 60 + u.wMinute as i64) + if l.wDay == u.wDay { 0 } else if l.wDay == u.wDay + 1 || l.wDay == 1 && u.wDay > 2 { 1440 } else { -1440 };
         (m + 7).div_euclid(15) * 900
-    });
-    (t + shift).div_euclid(86400)
+    })
 }
 
 /// The launcher crashed the last time it ran; its log is in `log.old.txt`.

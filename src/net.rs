@@ -11,7 +11,9 @@ struct Handle(*mut core::ffi::c_void);
 impl Drop for Handle { fn drop(&mut self) { unsafe { let _ = InternetCloseHandle(self.0); } } }
 
 /// `headers`: "Name: value" lines, or empty.
-pub fn get(url: &str, headers: &str) -> Result<Vec<u8>, Error> {
+pub fn get(url: &str, headers: &str) -> Result<Vec<u8>, Error> { get_told(url, headers, &|_, _| {}) }
+/// `told`: hears how many bytes are here, of how many. 0: the server did not say.
+pub fn get_told(url: &str, headers: &str, told: &dyn Fn(u64, u64)) -> Result<Vec<u8>, Error> {
     let failed = || Error::Failed(windows::core::Error::from_thread().message());
     unsafe {
         let net = Handle(InternetOpenW(w!("Mozilla/5.0"), INTERNET_OPEN_TYPE_PRECONFIG.0, None, None, 0));
@@ -23,11 +25,14 @@ pub fn get(url: &str, headers: &str) -> Result<Vec<u8>, Error> {
         let (mut code, mut size) = (0u32, 4u32);
         HttpQueryInfoW(page.0, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, Some((&raw mut code).cast()), &mut size, None).map_err(|_| failed())?;
         match code { 200..=299 => {} 404 | 403 | 410 => return Err(Error::Missing), _ => return Err(Error::Failed(format!("the server answered {code}"))) }
+        let (mut total, mut size) = (0u32, 4u32);
+        let _ = HttpQueryInfoW(page.0, HTTP_QUERY_CONTENT_LENGTH | HTTP_QUERY_FLAG_NUMBER, Some((&raw mut total).cast()), &mut size, None);
         let (mut all, mut buf, mut n) = (vec![], vec![0u8; 65536], 0u32);
         loop {
             InternetReadFile(page.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut n).map_err(|_| failed())?;
             if n == 0 { return Ok(all) }
             all.extend_from_slice(&buf[..n as usize]);
+            told(all.len() as u64, total as u64);
         }
     }
 }

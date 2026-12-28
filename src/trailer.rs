@@ -1,6 +1,6 @@
 //! Which trailer of a game to show, and keeping it on the disk.
 //! Steam streams them in small pieces. A kept one is the same pieces, handed to Windows' player by a tiny server on this PC.
-use crate::{art, net::{self, Error}};
+use crate::{art, net::{self, Error}, progress::Job};
 use serde_json::Value;
 use std::{io::{BufRead, BufReader, Write}, net::TcpListener, path::{Path, PathBuf}, sync::OnceLock};
 
@@ -29,7 +29,7 @@ pub fn find(file: &Path, id: u32) -> Result<Option<String>, Error> {
 
 pub fn kept(dir: &Path) -> bool { dir.join("trailer/main.m3u8").exists() }
 /// Saves the sharpest version up to 1080 lines, and its sound.
-pub fn keep(url: &str, dir: &Path) -> Result<(), String> {
+pub fn keep(url: &str, dir: &Path, job: &Job) -> Result<(), String> {
     let (dir, base) = (dir.join("trailer"), url.rsplit_once('/').ok_or("bad address")?.0);
     let get = |p: &str| net::get(&format!("{base}/{p}"), "").map_err(|e| e.to_string());
     let text = |p: &str| get(p).and_then(|b| String::from_utf8(b).map_err(|e| e.to_string()));
@@ -40,15 +40,20 @@ pub fn keep(url: &str, dir: &Path) -> Result<(), String> {
     let i = (0..lines.len().saturating_sub(1)).filter(|&i| lines[i].starts_with("#EXT-X-STREAM-INF") && high(lines[i]) <= 1080).max_by_key(|&i| high(lines[i])).ok_or("no video in it")?;
     let sound = lines.iter().find(|l| l.starts_with("#EXT-X-MEDIA:TYPE=AUDIO"));
     let quoted = |l: &str| l.split("URI=\"").nth(1).and_then(|u| u.split('"').next()).map(String::from);
-    for list in [Some(lines[i + 1].to_string()), sound.and_then(|l| quoted(l))].into_iter().flatten() {
-        let t = text(&list)?;
-        let pieces: Vec<String> = t.lines().filter_map(|l| if l.starts_with("#EXT-X-MAP") { quoted(l) } else { (!l.starts_with('#') && !l.is_empty()).then(|| l.to_string()) }).collect();
-        // several at once: one after the other takes a minute
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let some = || -> Result<(), String> { while let Some(p) = pieces.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) { put(p, &get(p)?)? } Ok(()) };
-        std::thread::scope(|s| (0..6).map(|_| s.spawn(some)).collect::<Vec<_>>().into_iter().try_for_each(|h| h.join().unwrap_or(Err("stopped".into()))))?;
-        put(&list, t.as_bytes())?;
-    }
+    let lists: Vec<(String, String)> = [Some(lines[i + 1].to_string()), sound.and_then(|l| quoted(l))].into_iter().flatten().map(|l| Ok((text(&l)?, l))).collect::<Result<Vec<_>, String>>()?.into_iter().map(|(t, l)| (l, t)).collect();
+    let pieces: Vec<String> = lists.iter().flat_map(|x| x.1.lines()).filter_map(|l| if l.starts_with("#EXT-X-MAP") { quoted(l) } else { (!l.starts_with('#') && !l.is_empty()).then(|| l.to_string()) }).collect();
+    // several at once: one after the other takes a minute
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+    let (next, here, bytes) = (AtomicUsize::new(0), AtomicU64::new(0), AtomicU64::new(0));
+    let some = || -> Result<(), String> { while let Some(p) = pieces.get(next.fetch_add(1, Relaxed)) {
+        let b = get(p)?;
+        // Steam does not say how large all pieces are: the ones that are here tell
+        let (n, sum) = (here.fetch_add(1, Relaxed) + 1, bytes.fetch_add(b.len() as u64, Relaxed) + b.len() as u64);
+        job.bytes(sum, sum * pieces.len() as u64 / n, true);
+        put(p, &b)?
+    } Ok(()) };
+    std::thread::scope(|s| (0..6).map(|_| s.spawn(some)).collect::<Vec<_>>().into_iter().try_for_each(|h| h.join().unwrap_or(Err("stopped".into()))))?;
+    for (l, t) in &lists { put(l, t.as_bytes())? }
     // written last: it says that everything else is there
     put("main.m3u8", ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS", sound.unwrap_or(&""), lines[i], lines[i + 1], ""].join("\n").as_bytes())
 }
@@ -108,7 +113,7 @@ mod tests {
     fn real_trailer() {
         let d = std::env::temp_dir().join(format!("gameluncher-trailer-{}", std::process::id()));
         let u = find(&d.join("t.txt"), 413150).unwrap().unwrap();
-        keep(&u, &d.join("7")).unwrap();
+        keep(&u, &d.join("7"), &Job::new("")).unwrap();
         assert!(kept(&d.join("7")));
         let a = address(d.clone(), 7).unwrap();
         let size: u64 = std::fs::read_dir(d.join("7/trailer")).unwrap().flatten().map(|e| e.metadata().unwrap().len()).sum();

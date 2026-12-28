@@ -2,6 +2,7 @@
 mod about;
 mod app;
 mod art;
+mod backup;
 mod data;
 mod gfx;
 mod library;
@@ -11,9 +12,12 @@ mod net;
 mod play;
 mod playnite;
 mod programs;
+mod progress;
 mod scan;
 mod setup;
 mod shell;
+mod stats;
+mod tools;
 mod trailer;
 mod update;
 mod video;
@@ -26,8 +30,9 @@ fn main() {
     if arg("--install") || setup::needed(app::files_here()) { return setup::install(arg("--quiet")) }
     // from the launcher itself, or from the taskbar's list of games
     if let Some(id) = after("--watch").or_else(|| after("--play")) { return play::watch(id, !arg("--alone")) }
+    if arg("--backup") { return backup::quiet(None) }
     let sample = arg("--proof") || arg("--sample"); // made-up games, nothing is saved
-    if !sample && !data::only_copy(app::come_forward, || { let _ = slint::quit_event_loop(); }) { return }
+    if !sample && !data::only_copy(app::come_forward, || app::leave()) { return }
     data::start_log();
     let settings = (!sample).then(|| data::load(&data::dir().join("settings.json")));
     if let Err(e) = app::run(settings) { data::log(&format!("could not start: {e}")); setup::tell(&format!("Gameluncher could not start: {e}")); std::process::exit(1) }

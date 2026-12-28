@@ -32,6 +32,30 @@ impl Files {
     pub fn cover(&self, name: &str) -> RgbaImage {
         self.open(Kind::Cover).unwrap_or_else(|| match self.open(Kind::Icon) { Some(i) => gfx::icon_cover(&i), None => gfx::plain(name) })
     }
+    /// The picture as it was before it was made sharper.
+    pub fn before(&self, k: Kind) -> Option<PathBuf> { ["jpg", "png", "webp"].iter().map(|e| self.dir.join(format!("before-{}.{e}", k.name()))).find(|p| p.exists()) }
+    /// Smaller than it is shown on a screen this high.
+    pub fn small(&self, k: Kind, screen: u32) -> bool {
+        self.before(k).is_none() && self.path(k).and_then(|p| image::ImageReader::open(p).ok()?.with_guessed_format().ok()?.into_dimensions().ok()).is_some_and(|(_, h)| match k { Kind::Cover => h < 900, Kind::Back => h < screen * 8 / 10, _ => false })
+    }
+    /// Draws the missing detail with Real-ESRGAN, on the graphics card. The picture there was is kept.
+    pub fn sharpen(&self, k: Kind) -> Result<(), String> {
+        // one at a time: two would fight for the graphics card
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = ONE.lock();
+        let from = self.path(k).ok_or("there is no picture")?;
+        let (old, out) = (fs::read(&from).map_err(|e| e.to_string())?, self.dir.join("sharper.png"));
+        let o = crate::tools::SHARPENER.run().args(["-n", "realesrgan-x4plus", "-s", "4", "-i"]).arg(&from).arg("-o").arg(&out).output().map_err(|e| e.to_string())?;
+        let p = gfx::open(&out);
+        let _ = fs::remove_file(&out);
+        let p = p.ok_or_else(|| { data::log(&format!("Real-ESRGAN: {}", String::from_utf8_lossy(&o.stderr).trim())); "the graphics card did not manage it".to_string() })?;
+        // four times is more than any screen needs
+        let (w, h) = match k { Kind::Cover => (1200, 1800), Kind::Back => (3840, 2160), _ => (1600, 1600) };
+        let (p, mut b) = (gfx::inside(&p, w, h), Cursor::new(vec![]));
+        if k == Kind::Logo { p.write_to(&mut b, image::ImageFormat::Png) } else { image::codecs::jpeg::JpegEncoder::new_with_quality(&mut b, 93).encode_image(&image::DynamicImage::from(p).into_rgb8()) }.map_err(|e| e.to_string())?;
+        self.put(k, b.get_ref())?;
+        fs::write(self.dir.join(format!("before-{}.{}", k.name(), from.extension().unwrap_or_default().to_string_lossy())), old).map_err(|e| e.to_string())
+    }
     /// Puts a picture in place, in its original form. Files that are not pictures are refused.
     pub fn put(&self, k: Kind, bytes: &[u8]) -> Result<(), String> {
         let f = image::guess_format(bytes).map_err(|_| "this is not a picture")?;
@@ -40,6 +64,7 @@ impl Files {
         let to = self.dir.join(format!("{}.{ext}", k.name()));
         fs::create_dir_all(&self.dir).and_then(|_| fs::write(to.with_extension("new"), bytes)).map_err(|e| e.to_string())?;
         while let Some(old) = self.path(k) { fs::remove_file(old).map_err(|e| e.to_string())? }
+        while let Some(old) = self.before(k) { fs::remove_file(old).map_err(|e| e.to_string())? }
         let _ = fs::remove_dir_all(self.dir.join("made"));
         fs::rename(to.with_extension("new"), to).map_err(|e| e.to_string())
     }
@@ -111,27 +136,9 @@ pub fn on_grid(key: &str, steam: Option<u32>, name: &str, k: Kind) -> Result<Vec
     Ok(all.into_iter().take(24).map(|p| p.1).collect())
 }
 
-/// The player's SteamGridDB key, kept by Windows itself, never in our files.
-pub fn grid_key() -> Option<String> {
-    use windows::{Win32::Security::Credentials::*, core::w};
-    unsafe {
-        let mut c = std::ptr::null_mut();
-        CredReadW(w!("Gameluncher SteamGridDB"), CRED_TYPE_GENERIC, None, &mut c).ok()?;
-        let s = String::from_utf8_lossy(std::slice::from_raw_parts((*c).CredentialBlob, (*c).CredentialBlobSize as usize)).into_owned();
-        CredFree(c.cast());
-        (!s.is_empty()).then_some(s)
-    }
-}
-
-pub fn set_grid_key(key: &str) -> Result<(), String> {
-    use windows::{Win32::Security::Credentials::*, core::{PWSTR, w}};
-    let mut name: Vec<u16> = "Gameluncher SteamGridDB\0".encode_utf16().collect();
-    let mut b = key.trim().as_bytes().to_vec();
-    unsafe {
-        if b.is_empty() { return CredDeleteW(w!("Gameluncher SteamGridDB"), CRED_TYPE_GENERIC, None).map_err(|e| e.message()) }
-        CredWriteW(&CREDENTIALW { Type: CRED_TYPE_GENERIC, TargetName: PWSTR(name.as_mut_ptr()), CredentialBlobSize: b.len() as u32, CredentialBlob: b.as_mut_ptr(), Persist: CRED_PERSIST_LOCAL_MACHINE, ..Default::default() }, 0).map_err(|e| e.message())
-    }
-}
+/// The player's SteamGridDB key.
+pub fn grid_key() -> Option<String> { data::secret("Gameluncher SteamGridDB") }
+pub fn set_grid_key(key: &str) -> Result<(), String> { data::set_secret("Gameluncher SteamGridDB", key) }
 /// Does SteamGridDB take this key?
 pub fn try_grid_key(key: &str) -> Result<(), Error> { net::json("https://www.steamgriddb.com/api/v2/search/autocomplete/portal", &format!("Authorization: Bearer {}", key.trim())).map(|_| ()) }
 
@@ -156,7 +163,11 @@ pub fn fetch(g: &Game, key: Option<&str>, grid_first: [bool; 3], again: bool) ->
     let mut item = out.steam.map_or(Err(Error::Missing), store);
     // no id, or one Steam does not know: cracked copies carry made-up ones
     if item == Err(Error::Missing) {
-        match search(&g.name) { Ok(f) => out.steam = exact(&g.name, &f), Err(e) => { check(Err(e)); } }
+        // what is not found may still end with something that does not belong to the name
+        for n in [g.name.clone()].into_iter().chain(scan::shorter(&g.name)) {
+            match search(&n) { Ok(f) => out.steam = exact(&n, &f), Err(e) => { check(Err(e)); break } }
+            if out.steam.is_some() { break }
+        }
         if let Some(id) = out.steam { item = store(id) }
     }
     let item = item.unwrap_or_else(|e| { check(Err(e)); Value::Null });
@@ -237,6 +248,21 @@ mod tests {
         f.put(Kind::Cover, &make(image::ImageFormat::Jpeg)).unwrap();
         assert!(f.path(Kind::Cover).unwrap().ends_with("cover.jpg"));
         assert!(f.put(Kind::Cover, b"<html>").is_err() && f.path(Kind::Cover).is_some(), "a bad file leaves the old picture");
+        fs::remove_dir_all(&f.dir).unwrap();
+    }
+    /// With Real-ESRGAN in the `tools` of a throwaway data folder.
+    #[test]
+    #[ignore = "needs Real-ESRGAN and a graphics card"]
+    fn a_small_picture_gets_sharp_and_back() {
+        let f = Files { dir: std::env::temp_dir().join(format!("gameluncher-sharp-{}", std::process::id())), sample: None };
+        let small = { let mut b = Cursor::new(vec![]); image::RgbImage::from_fn(200, 300, |x, y| image::Rgb([x as u8, y as u8, 90])).write_to(&mut b, image::ImageFormat::Png).unwrap(); b.into_inner() };
+        f.put(Kind::Cover, &small).unwrap();
+        assert!(f.small(Kind::Cover, 1080));
+        f.sharpen(Kind::Cover).unwrap();
+        assert_eq!(size(&fs::read(f.path(Kind::Cover).unwrap()).unwrap()), Some((800, 1200)));
+        assert!(!f.small(Kind::Cover, 1080), "not a second time");
+        f.put(Kind::Cover, &fs::read(f.before(Kind::Cover).unwrap()).unwrap()).unwrap();
+        assert!(fs::read(f.path(Kind::Cover).unwrap()).unwrap() == small && f.before(Kind::Cover).is_none());
         fs::remove_dir_all(&f.dir).unwrap();
     }
     /// `cargo test --release real_art -- --ignored --nocapture`

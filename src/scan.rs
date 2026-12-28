@@ -46,15 +46,34 @@ fn fits(stem: &str, name: &str) -> i32 {
     if a == b { 10 } else if a.len() >= 3 && b.contains(&a) || b.len() >= 3 && a.contains(&b) || a.len() >= 2 && a == initials { 8 } else { 0 }
 }
 
+/// Where a name ends: sites and people that pack games, and words about the copy instead of the game. None is a word that names of games use.
+const JUNK: [&str; 24] = ["ankergames", "incl", "repack", "early", "kryoto", "steamrip", "steamunlocked", "fitgirl", "dodi", "elamigos", "igggames", "igg", "ovagames", "gamesdrive", "onlinefix", "repacks", "gogunlocked", "gog", "skidrow", "tenoke", "razor1911", "multi", "x64", "win64"];
+const GROUPS: [&str; 10] = ["RUNE", "CODEX", "PLAZA", "EMPRESS", "RELOADED", "CPY", "FLT", "HOODLUM", "DARKSiDERS", "P2P"];
+/// The same name without its last word, then without the last two. Numbers stay: "Slime Rancher" is another game than "Slime Rancher 2".
+pub fn shorter(name: &str) -> Vec<String> {
+    let w: Vec<&str> = name.split_whitespace().collect();
+    let number = |w: &str| w.chars().any(|c| c.is_ascii_digit()) || w.chars().all(|c| "IVX".contains(c));
+    (1..=2).take_while(|&n| w.len() >= n + 2 && !number(w[w.len() - n])).map(|n| w[..w.len() - n].join(" ").trim_end_matches([' ', '-', ':', ',']).to_string()).collect()
+}
+/// For comparing games: the name without its edition, "Horizon Forbidden West Complete Edition" is "horizonforbiddenwest".
+pub fn same_name(a: &str, b: &str) -> bool {
+    let bare = |s: &str| { let mut n = norm(s); while let Some(m) = ["edition", "complete", "deluxe", "definitive", "ultimate", "gameoftheyear", "goty"].iter().find_map(|e| n.strip_suffix(e).filter(|m| !m.is_empty())) { n = m.into() } n };
+    bare(a) == bare(b)
+}
+
 /// "CrossCode.v1.4.2.1.Incl.ALL.DLC" is "CrossCode", "Elden-Ring-AnkerGames" is "Elden Ring".
 pub fn clean_name(folder: &str) -> String {
     let mut s: String = folder.chars().filter(|c| !"™®©".contains(*c)).collect();
+    // "Some.Game-RUNE": only in this form and in capitals, because these are also words in names of games
+    if !s.contains(' ') && let Some((a, z)) = s.rsplit_once('-') && GROUPS.contains(&z) { s = a.into() }
     if !s.contains(' ') { s = s.replace(['.', '-', '_'], " ") }
     let mut out: Vec<&str> = vec![];
-    for w in s.split_whitespace() {
+    let words: Vec<&str> = s.split_whitespace().collect();
+    for (i, w) in words.iter().copied().enumerate() {
         let l = w.to_lowercase();
+        let number = |w: Option<&&str>| w.is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()));
         let version = l.strip_prefix('v').is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit())) || l.matches('.').count() >= 2 && l.starts_with(|c: char| c.is_ascii_digit());
-        if !out.is_empty() && (version || ["ankergames", "incl", "repack", "early"].contains(&l.as_str()) || l.starts_with('(') && l.ends_with(')')) { break }
+        if !out.is_empty() && (version || JUNK.contains(&l.trim_matches(|c: char| !c.is_alphanumeric())) || l == "build" && number(words.get(i + 1)) || l.starts_with(['(', '['])) { break }
         out.push(w);
     }
     out.join(" ").trim_end_matches([' ', '-']).to_string()
@@ -219,8 +238,8 @@ fn vdf(text: &str, key: &str) -> Vec<String> {
         (p.len() == 4 && p[1].eq_ignore_ascii_case(key)).then(|| p[3].trim_end_matches('"').replace("\\\\", "\\"))
     }).collect()
 }
-/// Games installed by Steam. They are started through Steam, so there is no exe to choose.
-pub fn steam_games() -> Vec<Found> {
+/// Where Steam keeps games: its own folder first.
+pub fn steam_libraries() -> Vec<String> {
     use windows::{Win32::System::Registry::*, core::{HSTRING, w}};
     let mut buf = [0u16; 520];
     let mut size = size_of_val(&buf) as u32;
@@ -229,8 +248,12 @@ pub fn steam_games() -> Vec<Found> {
     let steam = PathBuf::from(HSTRING::from_wide(&buf[..(size as usize / 2).saturating_sub(1)]).to_os_string());
     let mut libs = vdf(&fs::read_to_string(steam.join("steamapps/libraryfolders.vdf")).unwrap_or_default(), "path");
     if libs.is_empty() { libs.push(steam.display().to_string()) }
+    libs
+}
+/// Games installed by Steam. They are started through Steam, so there is no exe to choose.
+pub fn steam_games() -> Vec<Found> {
     let mut out = vec![];
-    for apps in libs.iter().map(|l| Path::new(l).join("steamapps")) {
+    for apps in steam_libraries().iter().map(|l| Path::new(l).join("steamapps")) {
         for f in fs::read_dir(&apps).into_iter().flatten().flatten().filter(|f| f.file_name().to_string_lossy().starts_with("appmanifest_")) {
             let t = fs::read_to_string(f.path()).unwrap_or_default();
             let one = |k| vdf(&t, k).into_iter().next();
@@ -272,7 +295,7 @@ mod tests {
     /// The owner's folders as they were on 2026-12-28. `*` marks a Unity game (it has a "_Data" folder).
     const REAL: &[(&str, &str, &str, bool)] = &[
         // folder, exes, expected "name: exe", sure
-        ("Queen's Domain - Kryoto", "QueensDomain.exe|QueensDomain\\Binaries\\Win64\\QueensDomain-Win64-Shipping.exe", "Queen's Domain - Kryoto: QueensDomain.exe", true),
+        ("Queen's Domain - Kryoto", "QueensDomain.exe|QueensDomain\\Binaries\\Win64\\QueensDomain-Win64-Shipping.exe", "Queen's Domain: QueensDomain.exe", true),
         ("ROUTINE", "Routine.exe|Routine\\Binaries\\Win64\\Routine-Win64-Shipping.exe", "ROUTINE: Routine.exe", true),
         ("Big Walk", "*Big Walk.exe|UnityCrashHandler64.exe", "Big Walk: Big Walk.exe", true),
         ("Bloodthief", "bloodthief.console.exe|bloodthief.exe", "Bloodthief: bloodthief.exe", true),
@@ -301,6 +324,20 @@ mod tests {
         ("Stellar Blade™", "SB.exe|SB\\Binaries\\Win64\\SB-Win64-Shipping.exe", "Stellar Blade: SB.exe", true),
     ];
 
+    #[test]
+    fn junk_ends_a_name() {
+        for (folder, want) in [("Some-Game-SteamRIP.com", "Some Game"), ("Hades II [FitGirl Repack]", "Hades II"), ("Some.Game-RUNE", "Some Game"), ("Rune Factory 5", "Rune Factory 5"), ("Magic Rune", "Magic Rune"), ("Dead Cells (v3.5 DLC)", "Dead Cells"), ("Cities.Build.18", "Cities"), ("Build a Boat", "Build a Boat"), ("We Build Cities", "We Build Cities"), ("Early", "Early")] {
+            assert_eq!(clean_name(folder), want, "{folder}");
+        }
+    }
+    #[test]
+    fn a_shorter_name_is_still_the_game() {
+        assert_eq!(shorter("Petit Planet Game"), ["Petit Planet"]);
+        assert_eq!(shorter("Mad Max Best Copy"), ["Mad Max Best", "Mad Max"]);
+        for n in ["Slime Rancher 2", "Hades II", "Factorio", "Big Walk"] { assert!(shorter(n).is_empty(), "{n}") }
+        assert!(same_name("Horizon Forbidden West", "Horizon Forbidden West Complete Edition") && same_name("God of War Ragnarok", "God of War Ragnarök"));
+        assert!(!same_name("Slime Rancher", "Slime Rancher 2") && !same_name("Hollow Knight", "Hollow Knight: Silksong") && !same_name("Edition", ""));
+    }
     #[test]
     fn the_owners_games() {
         let mut wrong = vec![];

@@ -47,6 +47,7 @@ pub fn watch(id: u32, come_back: bool) {
     }
     s.done = true;
     save(&s);
+    if !come_back { crate::backup::quiet(Some(id)) }
     if come_back && let Ok(me) = std::env::current_exe() { let _ = std::process::Command::new(me).spawn(); }
 }
 

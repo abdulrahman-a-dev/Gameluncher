@@ -1,5 +1,5 @@
 //! Game music: found and saved with yt-dlp (a separate program the player agrees to download), played by Windows, softly.
-use crate::{data, net, scan::norm};
+use crate::{data, net, progress::Job, scan::norm};
 use std::{path::{Path, PathBuf}, process::Command, sync::mpsc::{RecvTimeoutError, Sender, channel}, time::Duration};
 use windows::{Win32::{Media::MediaFoundation::*, System::Com::*}, core::*};
 
@@ -11,14 +11,24 @@ pub struct Song { pub id: String, pub seconds: u64, pub title: String, pub by: S
 pub fn tool() -> PathBuf { data::dir().join("tools/yt-dlp.exe") }
 /// Also used to get a newer one: YouTube changes, and an old yt-dlp stops working.
 pub fn get_tool() -> std::result::Result<(), String> {
-    let b = net::get("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", "").map_err(|e| e.to_string())?;
+    let job = Job::new("yt-dlp");
+    let b = net::get_told("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", "", &|n, of| job.bytes(n, of, false)).map_err(|e| e.to_string())?;
     if !b.starts_with(b"MZ") || b.len() < 5 << 20 { return Err("the download is not complete".into()) }
     let to = tool();
     std::fs::create_dir_all(to.parent().unwrap()).and_then(|_| std::fs::write(to.with_extension("new"), b)).and_then(|_| std::fs::rename(to.with_extension("new"), to)).map_err(|e| e.to_string())
 }
-fn ask(args: &[&str]) -> std::result::Result<Vec<u8>, String> {
-    use std::os::windows::process::CommandExt;
-    let o = Command::new(tool()).args(["--no-warnings", "--no-playlist", "--socket-timeout", "15"]).args(args).creation_flags(0x0800_0000).output().map_err(|e| e.to_string())?;
+fn ask(args: &[&str]) -> std::result::Result<Vec<u8>, String> { ask_told(args, &mut |_| {}) }
+/// `told` hears every line as it comes.
+fn ask_told(args: &[&str], told: &mut dyn FnMut(&str)) -> std::result::Result<Vec<u8>, String> {
+    use std::{io::{BufRead, BufReader}, os::windows::process::CommandExt, process::Stdio};
+    let mut c = Command::new(tool()).args(["--no-warnings", "--no-playlist", "--socket-timeout", "15"]).args(args).creation_flags(0x0800_0000).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    let (mut lines, mut all) = (BufReader::new(c.stdout.take().unwrap()), vec![]);
+    // errors are read beside, or a long one would stop it
+    let mut err = c.stderr.take().unwrap();
+    let err = std::thread::spawn(move || { let mut b = vec![]; let _ = std::io::Read::read_to_end(&mut err, &mut b); b });
+    let mut l = vec![];
+    while lines.read_until(b'\n', &mut l).is_ok_and(|n| n > 0) { told(&String::from_utf8_lossy(&l)); all.append(&mut l) }
+    let o = std::process::Output { status: c.wait().map_err(|e| e.to_string())?, stdout: all, stderr: err.join().unwrap_or_default() };
     if o.status.success() { return Ok(o.stdout) }
     let e = String::from_utf8_lossy(&o.stderr);
     data::log(&format!("yt-dlp: {}", e.trim()));
@@ -50,12 +60,19 @@ const SOUND: &str = "bestaudio[ext=m4a]/bestaudio";
 /// Where the sound of a video can be played from, for a few hours.
 pub fn stream(id: &str) -> std::result::Result<String, String> { String::from_utf8_lossy(&ask(&["-f", SOUND, "-g", &page(id)])?).lines().next().map(String::from).ok_or("YouTube has no sound for this one".into()) }
 /// Saves it as the music in this folder, in place of the one before.
-pub fn download(id: &str, dir: &Path) -> std::result::Result<(), String> {
+pub fn download(id: &str, dir: &Path, job: &Job) -> std::result::Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    ask(&["-f", SOUND, "--no-part", "--force-overwrites", "-o", &dir.join("coming.%(ext)s").display().to_string(), &page(id)])?;
+    ask_told(&["-f", SOUND, "--no-part", "--force-overwrites", "--newline", "--progress-template", "download:at %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s", "-o", &dir.join("coming.%(ext)s").display().to_string(), &page(id)],
+        &mut |l| if let Some((n, of, about)) = far(l) { job.bytes(n, of, about) })?;
     let new = std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).find(|p| p.file_stem().is_some_and(|s| s == "coming")).ok_or("nothing was saved")?;
     if let Some(old) = kept(dir) { let _ = std::fs::remove_file(old); }
     std::fs::rename(&new, new.with_file_name(format!("music.{}", new.extension().unwrap_or_default().to_string_lossy()))).map_err(|e| e.to_string())
+}
+/// "at 1024 4096 NA": how many bytes, of how many, and whether that is an estimate.
+fn far(l: &str) -> Option<(u64, u64, bool)> {
+    let v: Vec<Option<f64>> = l.trim().strip_prefix("at ")?.split(' ').map(|n| n.parse().ok()).collect();
+    let (n, sure, about) = (v.first().copied()??, v.get(1).copied().flatten(), v.get(2).copied().flatten());
+    Some((n as u64, sure.or(about).unwrap_or(0.) as u64, sure.is_none()))
 }
 pub fn kept(dir: &Path) -> Option<PathBuf> { ["m4a", "webm", "mp3", "opus", "ogg", "wav", "flac", "aac"].iter().map(|e| dir.join(format!("music.{e}"))).find(|p| p.exists()) }
 
@@ -107,6 +124,10 @@ pub fn player(failed: impl Fn() + Send + Sync + 'static) -> Sender<Ask> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reads_how_far_it_is() {
+        assert_eq!([far("at 1024 4096 NA\r\n"), far("at 1024 NA 4096.5"), far("at 10 NA NA"), far("[youtube] abc")], [Some((1024, 4096, false)), Some((1024, 4096, true)), Some((10, 0, true)), None]);
+    }
     #[test]
     fn reads_a_search() {
         let j = br#"{"entries":[{"id":"abc-_1","title":"Elden Ring OST","channel":"Zen","duration":12232.0,"view_count":3512},{"id":"x","title":"live","duration":null},{"id":"a b","title":"bad","duration":1.0},{"id":"q","title":"Theme","uploader":"Sam","duration":335.0,"view_count":15000000}]}"#;

@@ -90,7 +90,7 @@ pub fn remove(quiet: bool) {
     shell::no_jump_list();
     let _ = fs::remove_file(shortcut());
     unsafe { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, KEY); }
-    if library { let _ = art::set_grid_key(""); data::erase(data::dir()) }
+    if library { let _ = (art::set_grid_key(""), crate::backup::sign_out(), data::set_secret(crate::backup::OWN, "")); data::erase(data::dir()) }
     let home = home();
     for d in ["themes", "docs", "new"] { let _ = fs::remove_dir_all(home.join(d)); }
     old_ones(&home);

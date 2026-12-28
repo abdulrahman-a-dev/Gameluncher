@@ -1,6 +1,6 @@
 //! Game music: what is heard while a game is open, and the Music tab of the Edit pop-up.
 use super::{edit::later, *};
-use crate::{music::{self, Ask, Song}, net, trailer};
+use crate::{music::{self, Ask, Song}, net, progress::Job, trailer};
 use std::sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}, mpsc::Sender};
 
 #[derive(Default)]
@@ -67,12 +67,15 @@ impl App {
                 self.tunes.rows.set_vec(rows);
                 self.song_note("", "");
                 let round = self.tunes.round;
+                let job = Arc::new(Job::steps("Pictures of the songs", self.tunes.songs.len(), "pictures"));
                 for (i, s) in self.tunes.songs.iter().enumerate() {
+                    let job = job.clone();
                     let (d, q, url) = (self.g.device.clone(), self.g.queue.clone(), format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", s.id));
-                    let _ = self.net.send(Box::new(move || if let Some(p) = net::get(&url, "").ok().and_then(|b| gfx::decode(&b)) {
+                    let _ = self.net.send(Box::new(move || {
+                        if let Some(p) = net::get(&url, "").ok().and_then(|b| gfx::decode(&b)) {
                         let t = gfx::upload(&d, &q, gfx::fill(&p, 224, 126));
                         later(move |a| if a.tunes.round == round && let Some(Value::Struct(mut s)) = a.tunes.rows.row_data(i) { s.set_field("picture".into(), img(&t)); a.tunes.rows.set_row_data(i, Value::Struct(s)) });
-                    }));
+                    } job.step() }));
                 }
             }
         }
@@ -124,7 +127,7 @@ impl App {
         if self.tunes.now.as_ref().is_some_and(|n| Path::new(&n.0).starts_with(&dir)) { self.lib.games[g].music = None; self.tune() }
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(700));
-            let r = music::download(&s.id, &dir);
+            let r = music::download(&s.id, &dir, &Job::new(&format!("Music: {}", s.title)));
             later(move |a| {
                 a.tunes.saving = None;
                 match r {
@@ -173,18 +176,20 @@ impl App {
         self.dress_settings();
         std::thread::spawn(move || {
             let mut failed = 0;
+            let all = Job::steps("Trailers and music", list.len(), "games");
             for (n, (g, f)) in list.into_iter().enumerate() {
                 if stop.load(Relaxed) { return }
                 if let Some(id) = g.steam && !g.no_trailer && !trailer::kept(f.dir()) {
-                    match trailer::find(&f.made(&format!("trailer-{id}.txt")), id).map_err(|e| e.to_string()).and_then(|u| u.map_or(Ok(()), |u| trailer::keep(&u, f.dir()))) { Ok(()) => {} Err(e) => { failed += 1; data::log(&format!("trailer of {}: {e}", g.name)) } }
+                    match trailer::find(&f.made(&format!("trailer-{id}.txt")), id).map_err(|e| e.to_string()).and_then(|u| u.map_or(Ok(()), |u| trailer::keep(&u, f.dir(), &Job::new(&format!("Trailer: {}", g.name))))) { Ok(()) => {} Err(e) => { failed += 1; data::log(&format!("trailer of {}: {e}", g.name)) } }
                 }
                 if stop.load(Relaxed) { return }
                 if with_music && g.music.is_none() && !g.no_music {
                     match music::search(&format!("{} soundtrack", g.name)) {
-                        Ok(l) => if let Some(s) = music::sure(&g.name, &l).cloned() { if music::download(&s.id, f.dir()).is_ok() { later(move |a| a.has_song(g.id, s)) } else { failed += 1 } },
+                        Ok(l) => if let Some(s) = music::sure(&g.name, &l).cloned() { if music::download(&s.id, f.dir(), &Job::new(&format!("Music: {}", g.name))).is_ok() { later(move |a| a.has_song(g.id, s)) } else { failed += 1 } },
                         Err(_) => failed += 1,
                     }
                 }
+                all.step();
                 let stop = stop.clone();
                 later(move |a| if !stop.load(Relaxed) {
                     if let Some(x) = &mut a.tunes.all { x.0 = n + 1; if x.0 == x.1 { a.tunes.all = None; a.say(&if failed == 0 { "Everything is on your PC now".into() } else { format!("Done. {failed} could not be downloaded, try again later") }) } }

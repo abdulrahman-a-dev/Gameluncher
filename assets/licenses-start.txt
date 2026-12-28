@@ -1,6 +1,10 @@
 WHAT GAMELUNCHER IS MADE WITH
 
-yt-dlp is not part of the launcher. It is downloaded only when you ask for it: https://github.com/yt-dlp/yt-dlp
+These are not part of the launcher. Each is downloaded only when you ask for it:
+yt-dlp                https://github.com/yt-dlp/yt-dlp
+Ludusavi              https://github.com/mtkennerly/ludusavi
+rclone                https://github.com/rclone/rclone
+Real-ESRGAN           https://github.com/xinntao/Real-ESRGAN
 
 FONTS, under the SIL Open Font License below
 Onest                 Copyright 2021 The Onest Project Authors (https://github.com/simpals/onest)

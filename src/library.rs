@@ -20,6 +20,8 @@ pub struct Game {
     pub seconds: u64,
     /// Seconds since 1970, 0 for never.
     pub played: i64,
+    /// Every time it was played: when it began, and the seconds.
+    pub plays: Vec<(i64, u64)>,
     pub added: i64,
     pub favorite: bool,
     pub hidden: bool,
@@ -69,8 +71,8 @@ impl Library {
         }).collect();
         l.sort_by_cached_key(|&i| {
             let g = &self.games[i];
-            // a game that was just added counts as recent, or it would be lost at the end
-            (match sort { Sort::Played => -g.played.max(g.added), Sort::Name => 0, Sort::Playtime => -(g.seconds as i64) }, g.name.to_lowercase())
+            // games never played follow the played ones, the newest first
+            (match sort { Sort::Played => (-g.played, -g.added), Sort::Name => (0, 0), Sort::Playtime => (-(g.seconds as i64), 0) }, g.name.to_lowercase())
         });
         l
     }
@@ -83,6 +85,19 @@ impl Library {
     }
 }
 impl Game {
+    /// Adds times played that are not known yet. Two that begin within two minutes are the same one, seen by two programs.
+    pub fn add_plays(&mut self, new: &[(i64, u64)]) -> bool {
+        let n = self.plays.len();
+        for p in new { if p.1 > 0 && !self.plays.iter().any(|o| (o.0 - p.0).abs() < 120) { self.plays.push(*p) } }
+        self.plays.sort();
+        self.plays.len() > n
+    }
+    /// "Today, played 5 times"
+    pub fn when(&self, now: i64, day: impl Fn(i64) -> i64) -> String {
+        if self.played == 0 { return "Not played yet".into() }
+        let w = when(day(now) - day(self.played));
+        match self.plays.len() { 0 => w, 1 => format!("{w}, played once"), n => format!("{w}, played {n} times") }
+    }
     pub fn missing(&self) -> bool { self.exe.as_ref().is_some_and(|e| !e.exists()) }
     /// "31 hours, today"
     pub fn line(&self, now: i64, day: impl Fn(i64) -> i64) -> String {
@@ -125,6 +140,9 @@ mod tests {
         l.games[0].played = 50; l.games[1].seconds = 9; l.games[1].favorite = true;
         let names = |l: &Library, q, show, sort| l.list(q, show, "", sort).iter().map(|&i| l.games[i].name[..4].to_string()).collect::<Vec<_>>();
         assert_eq!(names(&l, "", Show::All, Sort::Played), ["Elde", "Bald", "Core"]);
+        // what the owner had: everything added today, one game played a month ago
+        for g in &mut l.games { g.added = 100 }
+        assert_eq!(names(&l, "", Show::All, Sort::Played), ["Elde", "Bald", "Core"], "a game that was played comes before one that was only added");
         assert_eq!(names(&l, "", Show::All, Sort::Name), ["Bald", "Core", "Elde"]);
         assert_eq!(names(&l, "", Show::All, Sort::Playtime), ["Core", "Bald", "Elde"]);
         assert_eq!(names(&l, "baldurs g", Show::All, Sort::Name), ["Bald"]);
@@ -134,6 +152,12 @@ mod tests {
         assert_eq!(names(&l, "gate", Show::All, Sort::Name), [""; 0]);
         l.games[0].collections = vec!["Hard".into(), "RPG".into()]; l.games[1].collections = vec!["Hard".into()];
         assert_eq!((l.collections(), l.list("", Show::All, "Hard", Sort::Name), l.list("elden", Show::All, "RPG", Sort::Name)), (vec!["Hard".to_string(), "RPG".into()], vec![1, 0], vec![0]));
+    }
+    #[test]
+    fn a_time_played_counts_once() {
+        let mut g = Game { played: 1000, ..Default::default() };
+        assert!(g.add_plays(&[(1000, 60), (500, 60), (1050, 61), (2000, 0)]) && !g.add_plays(&[(480, 60)]));
+        assert_eq!((g.plays.clone(), g.when(1000, |t| t / DAY)), (vec![(500, 60), (1000, 60)], "Today, played 2 times".into()));
     }
     #[test]
     fn only_new_games_are_offered() {

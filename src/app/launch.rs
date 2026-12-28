@@ -1,6 +1,6 @@
 //! Play: the launch animation, and what comes back when the game has ended.
 use super::*;
-use crate::{play, playnite, scan::norm};
+use crate::{play, playnite, scan::same_name};
 
 impl App {
     pub fn play(&mut self) {
@@ -38,7 +38,7 @@ impl App {
     fn launched(&mut self, on: bool) {
         self.launching = false;
         self.tune();
-        if on && self.keep && self.s.while_playing == 0 { let _ = slint::quit_event_loop(); return }
+        if on && self.keep && self.s.while_playing == 0 { saves::NO_BACKUP.store(true, std::sync::atomic::Ordering::Relaxed); let _ = slint::quit_event_loop(); return }
         self.set("launch", num(0.));
         if on && self.keep && self.s.while_playing == 1 { self.inst.window().set_minimized(true) }
     }
@@ -59,7 +59,7 @@ impl App {
         for (file, s) in &over {
             if let Some(i) = self.at(s.game) {
                 let g = &mut self.lib.games[i];
-                if s.seconds > 0 { g.seconds += s.seconds; g.played = s.began + s.seconds as i64 }
+                if s.seconds > 0 { g.seconds += s.seconds; g.played = s.began + s.seconds as i64; g.add_plays(&[(s.began, s.seconds)]); }
                 self.words(i);
                 if data::now() - s.began - (s.seconds as i64) < 180 { back = Some((i, s.problem.clone())) }
             }
@@ -67,11 +67,14 @@ impl App {
         }
         if over.is_empty() { return }
         self.relist();
+        self.dress_stats();
         self.save();
         self.jumps();
+        // the saves are new now
+        if self.s.backup { self.back_up_saves(if let [(_, s)] = &over[..] { Some(s.game) } else { None }, false) }
         if let Some((i, problem)) = back {
             self.select(i);
-            self.following = true;
+            self.follow(true);
             if self.opens() != Opens::Always { self.open_game(true) }
             if !problem.is_empty() { let n = self.lib.games[i].name.clone(); self.say(&format!("{n} did not start: {problem}")) }
         }
@@ -86,20 +89,36 @@ impl App {
     /// The words of game `i` that depend on the time.
     pub fn words(&self, i: usize) {
         let (x, now) = (&self.lib.games[i], data::now());
-        let when = if x.played == 0 { "Not played yet".into() } else { library::when(data::day(now) - data::day(x.played)) };
+        let when = x.when(now, data::day);
         self.row(i, |s| for (k, v) in [("name", x.name.clone()), ("line", x.line(now, data::day)), ("hours", if x.seconds == 0 { "New".into() } else { format!("{} played", library::hours(x.seconds)) }), ("when", when)] { s.set_field(k.into(), Value::String(v.into())) });
+    }
+    /// Every single time played, if Playnite's GameActivity wrote them down. Only read, like everything of Playnite's.
+    pub fn copy_plays(&mut self) -> bool {
+        let old = playnite::plays();
+        let mut any = false;
+        for i in 0..self.lib.games.len() {
+            let g = &mut self.lib.games[i];
+            let name = g.name.clone();
+            for (_, p) in old.iter().filter(|o| same_name(&o.0, &name)) { any |= g.add_plays(p) }
+            g.seconds = g.seconds.max(g.plays.iter().map(|p| p.1).sum());
+            g.played = g.played.max(g.plays.last().map_or(0, |p| p.0 + p.1 as i64));
+            self.words(i);
+        }
+        any
     }
     /// Takes over hours and last played from Playnite, never making either less.
     pub fn copy_playnite(&mut self) {
         let old = match playnite::games() { Ok(o) => o, Err(e) => return self.say(&format!("Hours from Playnite: {e}")) };
         let mut n = 0;
+        self.copy_plays();
         for i in 0..self.lib.games.len() {
             let g = &mut self.lib.games[i];
             // the same game can be there twice, from two sources
-            let (seconds, played) = old.iter().filter(|o| o.steam.is_some() && o.steam == g.steam || norm(&o.name) == norm(&g.name)).fold((0, 0), |a, o| (a.0.max(o.seconds), a.1.max(o.played)));
+            let (seconds, played) = old.iter().filter(|o| o.steam.is_some() && o.steam == g.steam || same_name(&o.name, &g.name)).fold((0, 0), |a, o| (a.0.max(o.seconds), a.1.max(o.played)));
             if seconds > g.seconds || played > g.played { n += 1; g.seconds = g.seconds.max(seconds); g.played = g.played.max(played); self.words(i) }
         }
         self.relist();
+        self.dress_stats();
         self.save();
         self.say(&match n { 0 => "Nothing new in Playnite".into(), 1 => "Copied the hours of 1 game".into(), _ => format!("Copied the hours of {n} games") });
     }

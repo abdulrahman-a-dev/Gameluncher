@@ -1,5 +1,5 @@
 // The bar, buttons and pop-ups. A theme sets its own colors and corners in `Look` and places these where it wants.
-import { App, Move, Find, Pic, Setting, Song } from "app.slint";
+import { App, Move, Find, Job, Pic, Setting, Song } from "app.slint";
 import { AboutSlint } from "std-widgets.slint";
 
 export global Look {
@@ -427,6 +427,7 @@ component EditFoot inherits VerticalLayout {
         Text { text: App.steam-open ? "Which game is this on Steam?" : App.steam-page; color: Look.quiet; vertical-alignment: center; }
         if App.steam-open: find := Field { text: App.steam-words; hint: "Name on Steam"; accepted(t) => { App.find-on-steam(t); } }
         if !App.steam-open: Rectangle { horizontal-stretch: 1; }
+        if !App.steam-open && App.sharp-word != "": PopBtn { name: "sharpen"; text: App.sharp-word; enabled: App.sharp-word != "Working"; clicked => { App.action("sharpen", 0px, 0px); } }
         if !App.steam-open: PopBtn { text: "Wrong game?"; clicked => { App.find-on-steam(""); } }
     }
     if App.steam-open && App.steam-matches.length > 0: FlexboxLayout {
@@ -449,8 +450,25 @@ component Sections inherits VerticalLayout {
     }
 }
 
+// what is downloaded now, and how much of how much. Below the round X of an open game, and never in the way of the mouse
+component Progress inherits VerticalLayout {
+    spacing: 8px; alignment: start;
+    for job in App.jobs: Rectangle {
+        property <bool> more: job.part < -1.5;
+        height: more ? 34px : App.full ? 76px : 64px;
+        border-radius: Look.corner + 4px; background: Look.card;
+        drop-shadow-blur: 30px; drop-shadow-offset-y: 10px; drop-shadow-color: #0009;
+        Text { x: 16px; y: more ? 8px : App.full ? 13px : 11px; width: parent.width - 32px - (more ? 0px : line.preferred-width + 14px); text: job.name; color: Look.ink; font-size: App.full ? 17px : 14px; font-weight: 600; overflow: elide; }
+        line := Text { x: parent.width - 16px - self.preferred-width; y: App.full ? 14px : 12px; text: job.line; color: Look.quiet; font-size: App.full ? 16px : 13px; }
+        if !more: Rectangle {
+            x: 16px; y: parent.height - (App.full ? 22px : 18px); width: parent.width - 32px; height: 5px; border-radius: 2.5px; background: Look.fill-over; clip: true;
+            Rectangle { x: 0px; width: parent.width * Math.max(job.part, 0); border-radius: 2.5px; background: Look.accent; }
+        }
+    }
+}
+
 // covers the whole window: darkens it and holds the open pop-up
-export component Popups inherits Rectangle {
+component Sheet inherits Rectangle {
     property <bool> on: App.popup-on;
     property <float> t: on ? 1 : 0;
     animate t { duration: Move.t(on ? (App.full ? 600ms : 550ms) : 300ms); easing: on && !App.full ? Move.spring : Move.ease; }
@@ -613,4 +631,9 @@ export component Launch inherits Rectangle {
         animate opacity { duration: App.launch == 0 ? 0ms : Move.f(1100ms); easing: Move.ease; }
         animate transform-scale { duration: App.launch == 0 ? 0ms : Move.t(1100ms); easing: Move.ease; }
     }
+}
+
+export component Popups inherits Rectangle {
+    Sheet { width: 100%; height: 100%; }
+    if App.jobs.length > 0: Progress { x: parent.width - self.width - 20px; y: App.popup-on && parent.width < 1820px ? 124px : 68px; width: App.full ? 400px : 320px; height: self.preferred-height; } // below the X of a pop-up that reaches this far
 }

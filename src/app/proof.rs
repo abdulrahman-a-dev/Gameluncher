@@ -59,7 +59,7 @@ const STEPS: &[Step] = &[
     (0.8, "switching theme", |a| { a.select(0); a.look("slices", true).unwrap() }),
     (2.0, "slices: holding a direction", |a| { let n = a.now(); input::go_in(a, 1); a.held.press(1, n) }),
     (5.0, "", |a| a.held.clear()),
-    (0.6, "", |a| a.select(3)), (0.8, "", |a| a.following = true),
+    (0.6, "", |a| a.select(3)), (0.8, "", |a| a.following = Follow::Middle),
     (1.5, "slice widening and closing", |a| a.open_game(true)),
     (0.95, "", |a| a.open_game(false)), (0.9, "", |a| a.open_game(true)), (0.95, "", |a| a.open_game(false)),
     (0.9, "trailer with sound", |a| { a.open_game(true); if a.muted { a.mute() } }),

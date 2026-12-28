@@ -184,7 +184,7 @@ impl App {
             match cur.and_then(|c| nearest(c.at, d, &here).cloned()) { Some(s) => self.focus(&s.id), None if d >= 2 => self.focus(""), None => {} }
             return
         }
-        if let Some(i) = self.game_in(d) { self.following = true; self.wheel = false; return self.select(i) }
+        if let Some(i) = self.game_in(d) { self.following = Follow::Middle; self.wheel = false; return self.select(i) }
         if again { return }
         if d == 1 && self.open && self.opens() == Opens::Always { return self.peek(false) }
         if d == 1 && self.open { return self.to_page(true) }
@@ -322,7 +322,7 @@ impl App {
         self.hovered(i)
     }
     pub fn hovered(&mut self, i: usize) {
-        (self.following, self.wheel) = (false, self.following || self.wheel);
+        (self.following, self.wheel) = (Follow::No, self.following != Follow::No || self.wheel);
         self.select(i)
     }
     /// Names: the list in view, or only the page.
@@ -331,7 +331,7 @@ impl App {
         self.wait_hover = None;
         self.to_page(!on);
         if self.peek != on { self.peek = on; self.set("peek", Value::Bool(on)); self.inst.window().request_redraw() }
-        if on && self.by_keys { self.following = true }
+        if on && self.by_keys { self.follow(false) }
     }
 }
 

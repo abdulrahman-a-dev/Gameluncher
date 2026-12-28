@@ -8,6 +8,8 @@ pub struct Line { label: String, note: String, kind: Kind, /** answers below the
 impl Line {
     fn new(label: &str, note: &str, kind: Kind, act: impl Fn(&mut App, Got) + 'static) -> Self { Self { label: label.into(), note: note.into(), kind, wide: false, risky: None, picture: None, act: Box::new(act) } }
     pub fn wide(mut self) -> Self { self.wide = true; self }
+    /// Every answer is asked twice.
+    pub fn always_risky(self) -> Self { self.risky(usize::MAX) }
     pub fn risky(mut self, k: usize) -> Self { self.risky = Some(k); self }
 }
 
@@ -39,6 +41,7 @@ const PARTS: &[Part] = &[
     ("Trailers and music", App::trailer_lines, Some(|s, d| (s.trailers, s.trailer_delay, s.keep_trailers) = (d.trailers, d.trailer_delay, d.keep_trailers))),
     ("Library", App::library_lines, Some(|s, d| (s.look_at_start, s.sort) = (d.look_at_start, d.sort))),
     ("Pictures", App::picture_lines, Some(|s, d| s.grid_first = d.grid_first)),
+    ("Backup", App::backup_lines, None),
     ("Controls", App::control_lines, Some(|s, d| (s.icons, s.repeat_after, s.repeat_every, s.rumble, s.keys, s.pads) = (d.icons, d.repeat_after, d.repeat_every, d.rumble, d.keys, d.pads))),
     ("App", App::app_lines, Some(|s, d| (s.starts, s.pad_full, s.tray, s.while_playing, s.updates) = (d.starts, d.pad_full, d.tray, d.while_playing, d.updates))),
     ("Themes", App::theme_lines, None),
@@ -117,6 +120,7 @@ impl App {
         if art::grid_key().is_some() { v.extend([first("Covers", 1), first("Backgrounds", 0), first("Logos", 2)]) }
         v.extend([
             choice("Pictures of all games", "Pictures you chose from your own files always stay", ["Look for missing ones", "Get all again"], -1, |a, k| { a.fetch_again(k == 1); a.say("Looking for pictures") }),
+            self.sharpen_line(),
             button("Space on this PC", if self.used.is_empty() { "Counting" } else { &self.used }, "Clear prepared copies", App::clear_made),
         ]);
         v
@@ -200,7 +204,7 @@ impl App {
     fn about_lines(&self) -> Vec<Line> {
         vec![
             choice("Gameluncher", concat!("Version ", env!("CARGO_PKG_VERSION"), ". Built with the work of many others."), ["Licenses"], -1, |_, _| shell::open(&root().join("docs/licenses.txt"))),
-            choice("Nothing is sent about you", "The launcher asks Steam, SteamGridDB and YouTube for pictures, trailers and music by the name of a game, and GitHub for new versions. Nothing else leaves your PC.", [""; 0], -1, |_, _| {}),
+            choice("Nothing is sent about you", "The launcher asks Steam, SteamGridDB and YouTube for pictures, trailers and music by the name of a game, and GitHub for new versions. If you sign in to Google Drive, your backups go there. Nothing else leaves your PC.", [""; 0], -1, |_, _| {}),
         ]
     }
 
@@ -239,7 +243,7 @@ impl App {
         let mut l = self.lines();
         if line >= l.len() { return }
         let l = l.swap_remove(line);
-        if let Got::Pick(k) = got && l.risky == Some(k) && self.sure != Some((line, k)) { self.sure = Some((line, k)); return self.dress_settings() }
+        if let Got::Pick(k) = got && (l.risky == Some(k) || l.risky == Some(usize::MAX)) && self.sure != Some((line, k)) { self.sure = Some((line, k)); return self.dress_settings() }
         self.sure = None;
         let old = self.s.clone();
         (l.act)(self, got);
@@ -277,7 +281,7 @@ impl App {
         if new.trailers != old.trailers { self.page_game() }
         if new.tray != old.tray && !self.driven { shell::tray(new.tray) }
         self.tune();
-        self.following = true;
+        self.follow(false);
     }
 
     // ---- a newer launcher

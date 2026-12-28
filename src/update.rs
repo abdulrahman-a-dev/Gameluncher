@@ -23,14 +23,15 @@ fn read(v: &serde_json::Value, mine: &str) -> Result<Option<New>, String> {
     if !url.starts_with("https://github.com/") || sum.len() != 64 { return Err(format!("version {tag} cannot be checked, so it is not used")) }
     Ok(Some(New { version: tag.trim_start_matches('v').into(), url: url.into(), sha256: sum.to_lowercase() }))
 }
-fn sha256(b: &[u8]) -> String {
+pub fn sha256(b: &[u8]) -> String {
     let mut out = [0u8; 32];
     if unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, b, &mut out) }.is_err() { return String::new() }
     out.iter().map(|x| format!("{x:02x}")).collect()
 }
 /// Downloads it and makes sure that it is complete and the file GitHub describes.
 pub fn fetch(n: &New) -> Result<PathBuf, String> {
-    let b = net::get(&n.url, "").map_err(|e| e.to_string())?;
+    let job = crate::progress::Job::new("New version");
+    let b = net::get_told(&n.url, "", &|n, of| job.bytes(n, of, false)).map_err(|e| e.to_string())?;
     if !b.starts_with(b"MZ") || sha256(&b) != n.sha256 { return Err("the download is damaged".into()) }
     let p = data::dir().join("update").join(setup::NAME);
     std::fs::create_dir_all(p.parent().unwrap()).and_then(|_| std::fs::write(&p, b)).map_err(|e| e.to_string())?;

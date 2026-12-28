@@ -1,10 +1,11 @@
 //! The pictures of a game: fetched by themselves for new games, and chosen by hand in the Edit pop-up.
 use super::*;
-use crate::{art::{self, Choice, Kind}, net};
+use crate::{art::{self, Choice, Kind}, net, progress::Job, tools::SHARPENER};
+use std::sync::Arc;
 
 struct Pic { choice: Choice, bytes: Option<Vec<u8>>, size: String }
 #[derive(Default)]
-pub struct Editing { pub id: u32, pub tab: usize, pics: Vec<Pic>, rows: Rc<VecModel<Value>>, round: u32, matches: Vec<(u32, String)> }
+pub struct Editing { /** a picture of this game is being made sharper */ sharpening: Option<u32>, pub id: u32, pub tab: usize, pics: Vec<Pic>, rows: Rc<VecModel<Value>>, round: u32, matches: Vec<(u32, String)> }
 const TABS: [Kind; 3] = [Kind::Back, Kind::Cover, Kind::Logo];
 pub const MUSIC: usize = 3;
 pub const GAME: usize = 4;
@@ -30,11 +31,16 @@ impl App {
     fn fetch(&mut self, all: bool) {
         if !self.keep { return }
         let first = self.s.grid_first;
-        for g in self.lib.games.iter().filter(|g| !g.looked_up).cloned() {
-            if !self.fetching.insert(g.id) { continue }
+        let list: Vec<_> = self.lib.games.iter().filter(|g| !g.looked_up && !self.fetching.contains(&g.id)).cloned().collect();
+        if list.is_empty() { return }
+        let job = Arc::new(Job::steps("Pictures", list.len(), "games"));
+        for g in list {
+            self.fetching.insert(g.id);
+            let job = job.clone();
             let _ = self.net.send(Box::new(move || {
                 let key = art::grid_key();
                 let f = art::fetch(&g, key.as_deref(), first, all);
+                job.step();
                 later(move |a| a.fetched(g.id, g.steam, f));
             }));
         }
@@ -51,6 +57,7 @@ impl App {
         if any { self.new_pictures(i) }
         if self.fetching.is_empty() {
             self.save();
+            if self.s.sharpen { self.sharpen_all(false) }
             let (none, wait) = (self.lib.games.iter().filter(|g| g.looked_up && !g.from.contains_key("cover")).count(), self.lib.games.iter().any(|g| !g.looked_up));
             if wait { self.say("Some pictures could not be reached. I will try again next time.") }
             else if none > 0 { self.say(&format!("No sure match on Steam for {none} game{}. Open Edit on {} to choose.", if none == 1 { "" } else { "s" }, if none == 1 { "it" } else { "them" })) }
@@ -82,7 +89,7 @@ impl App {
         self.edit.round = next_round();
         self.edit.pics.clear();
         self.edit.rows.set_vec(vec![]);
-        let Some(&k) = TABS.get(tab) else { self.dress_edit(); return if tab == GAME { self.fresh_lines() } else { self.songs_tab() } };
+        let Some(&k) = TABS.get(tab) else { self.dress_edit(); return if tab == GAME { self.saves_anew(); self.fresh_lines() } else { self.songs_tab() } };
         let (g, round) = (self.lib.games[i].clone(), self.edit.round);
         // the one in use is there at once, also without internet
         if let Some(bytes) = self.files(i).path(k).and_then(|p| std::fs::read(p).ok()) {
@@ -104,7 +111,9 @@ impl App {
     fn edit_list(&mut self, round: u32, k: Kind, list: Result<Vec<Choice>, net::Error>) {
         if round != self.edit.round { return }
         let list = match list { Ok(l) => l, Err(e) => { data::log(&format!("pictures: {e}")); self.set("edit-note", Value::String("Steam cannot be reached right now.".into())); return } };
+        let job = Arc::new(Job::steps("Pictures to choose from", list.iter().filter(|c| !self.edit.pics.iter().any(|p| p.choice.url == c.url)).count(), "pictures"));
         for c in list {
+            let job = job.clone();
             if let Some(p) = self.edit.pics.iter_mut().find(|p| p.choice.url == c.url) { p.choice.label = c.label; continue }
             let n = self.edit.pics.len();
             let url = c.url.clone();
@@ -113,6 +122,7 @@ impl App {
             let _ = self.net.send(Box::new(move || {
                 if ROUND.load(Relaxed) != round { return }
                 let r = net::get(&url, "");
+                job.step();
                 later(move |a| {
                     if round != a.edit.round { return }
                     match r { Ok(b) => a.show_pic(round, n, k, b), Err(e) => a.pic_failed(n, &e) }
@@ -178,6 +188,48 @@ impl App {
         self.new_pictures(i);
         self.save();
     }
+    // ---- blurry pictures
+    pub fn sharpen_line(&self) -> super::settings::Line {
+        use super::settings::{button, choice};
+        if !SHARPENER.here() { return button("Blurry pictures", &format!("Real-ESRGAN makes small covers and backgrounds sharp, on your own graphics card. A free program from github.com/xinntao ({} MB).", SHARPENER.mb), "Download and turn on", |a| a.with_tool(&SHARPENER, |a| { a.s.sharpen = true; a.save(); a.sharpen_all(true) })) }
+        choice("Blurry pictures", "Small covers and backgrounds are made sharp. Edit on a game does it for one picture, and undoes it.", [if self.s.sharpen { "By itself: On" } else { "By itself: Off" }, "Look for some now"], -1, |a, k| if k == 0 { a.s.sharpen = !a.s.sharpen } else { a.sharpen_all(true) })
+    }
+    /// Every cover and background that is too small for this screen.
+    fn sharpen_all(&mut self, loud: bool) {
+        if !self.keep || !SHARPENER.here() { return }
+        let (list, screen): (Vec<_>, _) = ((0..self.lib.games.len()).map(|i| (self.lib.games[i].id, self.files(i))).collect(), self.screen.1);
+        std::thread::spawn(move || {
+            let todo: Vec<_> = list.iter().flat_map(|(id, f)| [Kind::Cover, Kind::Back].map(|k| (*id, f, k))).filter(|(_, f, k)| f.small(*k, screen)).collect();
+            if todo.is_empty() { if loud { later(|a| a.say("No picture is too small for your screen")) } return }
+            let (job, mut bad) = (Job::steps("Making pictures sharper", todo.len(), "pictures"), 0);
+            for (id, f, k) in &todo {
+                if let Err(e) = f.sharpen(*k) { bad += 1; data::log(&format!("sharper {}: {e}", k.name())) }
+                job.step();
+                let id = *id;
+                later(move |a| if let Some(i) = a.at(id) { a.new_pictures(i) });
+            }
+            let n = todo.len() - bad;
+            later(move |a| a.say(&if bad == 0 { format!("{n} picture{} made sharper", if n == 1 { "" } else { "s" }) } else { format!("{bad} pictures could not be made sharper") }));
+        });
+    }
+    /// The button under the pictures: sharper, or back to how it was.
+    pub fn sharpen_one(&mut self) {
+        if !SHARPENER.here() { self.say("Downloading Real-ESRGAN"); return self.with_tool(&SHARPENER, |a| a.sharpen_one()) }
+        let (Some(i), Some(&k), None) = (self.at(self.edit.id), TABS.get(self.edit.tab), self.edit.sharpening) else { return };
+        let (id, f) = (self.edit.id, self.files(i));
+        self.edit.sharpening = Some(id);
+        self.dress_edit();
+        std::thread::spawn(move || {
+            let r = match f.before(k) { Some(p) => std::fs::read(p).map_err(|e| e.to_string()).and_then(|b| f.put(k, &b)), None => { let _job = Job::new("Making the picture sharper"); f.sharpen(k) } };
+            later(move |a| {
+                a.edit.sharpening = None;
+                if let Err(e) = r { a.say(&format!("That did not work: {e}")) }
+                if let Some(i) = a.at(id) { a.new_pictures(i) }
+                if a.edit.id == id && a.popup == "edit" && TABS.get(a.edit.tab) == Some(&k) { a.edit_tab(a.edit.tab) } else { a.dress_edit() }
+            });
+        });
+    }
+    fn saves_anew(&mut self) { self.forget_saves(); self.look_for_saves() }
     /// A picture of the player's own, from the file window or dropped on the pop-up.
     pub fn own_picture(&mut self, p: PathBuf) {
         let Some(&k) = TABS.get(self.edit.tab) else { return self.say("Open the tab this picture is for, then drop it again") };
@@ -226,6 +278,12 @@ impl App {
         self.set("steam-matches", add::texts(self.edit.matches.iter().map(|m| m.1.clone())));
         let page = self.at(self.edit.id).and_then(|i| self.lib.games[i].steam).map_or("Not matched with a game on Steam".into(), |id| format!("Steam game {id}"));
         self.set("steam-page", Value::String(page.into()));
+        let word = match (self.at(self.edit.id), TABS.get(self.edit.tab)) {
+            _ if self.edit.sharpening.is_some() => "Working",
+            (Some(i), Some(&k)) if self.keep => { let f = self.files(i); if f.path(k).is_none() { "" } else if f.before(k).is_some() { "Undo sharper" } else { "Make it sharper" } }
+            _ => "",
+        };
+        self.set("sharp-word", Value::String(if word == "Make it sharper" && !SHARPENER.here() { format!("Make it sharper ({} MB download)", SHARPENER.mb) } else { word.into() }.into()));
     }
 }
 /// The same row with the picture it already had.

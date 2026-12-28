@@ -43,12 +43,12 @@ component Name inherits Rectangle {
         label := Text {
             x: 6px + icon + 18px + star; y: 3px; width: Math.min(probe.preferred-width + 1px, most);
             text: game.name; font-size: size; font-weight: 700; letter-spacing: size * -0.025; wrap: word-wrap; line-height-factor: 1.16 / Look.natural;
-            color: on ? #12181d : #5d6a74;
+            color: on ? #f2f5f7 : #8a96a0;
             animate color { duration: Move.f(App.fast ? 80ms : 200ms); easing: Move.css; }
         }
         Text {
             x: label.x; y: line-high - 3px;
-            visible: App.hours; text: game.line; font-size: 16px; color: #12181d; line-height-factor: 1.4 / Look.natural;
+            visible: App.hours; text: game.line; font-size: 16px; color: #c3ccd3; line-height-factor: 1.4 / Look.natural;
             opacity: on ? 1 : 0;
             animate opacity { duration: Move.f(App.fast ? 100ms : 300ms); easing: Move.css; }
         }
@@ -99,15 +99,15 @@ export component Theme inherits Window {
         property <float> t: App.peek ? 0 : 1;
         animate t { duration: Move.t(400ms); delay: Move.t(200ms); easing: Move.ease; }
         visible: t > 0; x: (t - 1) * 39px; width: 39px; height: 95px; clip: true;
-        Rectangle { x: -12px; width: 51px; border-radius: 12px; background: #f0f3f5; }
-        Text { text: "Games"; color: #12181d; font-weight: 700; transform-rotation: 90deg; }
+        Rectangle { x: -12px; width: 51px; border-radius: 12px; background: #1d242a; }
+        Text { text: "Games"; color: #f2f5f7; font-weight: 700; transform-rotation: 90deg; }
         TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.action("list", 0px, 0px); } }
     }
 
     Rectangle {
         x: -gone * self.width * 1.01; width: list-w; clip: true; visible: gone < 1;
         animate width { duration: Move.t(App.glide); easing: Move.ease; }
-        background: @linear-gradient(90deg, #dde3e7 62%, #dde3e7c0 80%, #dde3e700 100%);
+        background: @linear-gradient(90deg, #10161a 62%, #10161ac0 80%, #10161a00 100%);
         TouchArea { scroll-event(e) => { App.wheel(e.delta-y); return EventResult.accept; } }
         for game[i] in App.games: Name {
             property <length> at: App.slices[i].x - App.camera;
@@ -122,13 +122,13 @@ export component Theme inherits Window {
         x: 48px; y: 24px - gone * 80px; width: self.preferred-width;
         opacity: App.peek ? 1 : 0;
         animate opacity { duration: Move.f(400ms); easing: Move.css; }
-        fill: #f0f3f5; fill-over: #f0f3f5;
+        fill: #1d242a; fill-over: #2b343b;
     }
 
-    if App.library-empty: Rectangle { background: #dde3e7; Empty { width: 100%; height: 100%; } Bar { x: 48px; y: 24px; width: self.preferred-width; up: false; fill: #f0f3f5; fill-over: #f0f3f5; visible: !App.full; } }
+    if App.library-empty: Rectangle { background: #10161a; Empty { width: 100%; height: 100%; } Bar { x: 48px; y: 24px; width: self.preferred-width; up: false; fill: #1d242a; fill-over: #2b343b; visible: !App.full; } }
     if App.full: Rectangle {
         width: hints.preferred-width + 40px; height: 48px; x: parent.width - self.width - 48px; y: parent.height - 74px;
-        border-radius: 26px; background: #f0f3f5;
+        border-radius: 26px; background: #1d242a;
         hints := Hints { x: 20px; y: 10px; width: self.preferred-width; }
     }
     Notice { x: (parent.width - self.width) / 2; y: parent.height - (App.full ? 110px : 170px); }
@@ -137,7 +137,7 @@ export component Theme inherits Window {
     Launch {}
     Keys {}
     init => {
-        Look.back = #dde3e7; Look.ink = #12181d; Look.quiet = #4c5963; Look.card = #f0f3f5; Look.line = #12181d22; Look.fill = #12181d10; Look.fill-over = #12181d1f;
-        Look.corner = 20px; Look.card-corner = 30px; Look.light = true; Look.natural = 1.2344;
+        Look.back = #10161a; Look.ink = #f2f5f7; Look.quiet = #9ba7b1; Look.card = #1a2126; Look.line = #ffffff1c; Look.fill = #ffffff14; Look.fill-over = #ffffff26;
+        Look.corner = 20px; Look.card-corner = 30px; Look.natural = 1.2344;
     }
 }

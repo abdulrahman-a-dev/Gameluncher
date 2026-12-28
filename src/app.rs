@@ -1,5 +1,5 @@
 //! The launcher itself: one window, the games in it, and everything that moves by the app's own clock.
-use crate::{art::{self, Kind}, data::{self, Place, Settings}, shell, library::{self, Library, Show, Sort}, gfx::{self, Effect, Gfx}, motion::{Camera, EASE, Held, bezier}, video::{Cmd, Player}};
+use crate::{art::{self, Kind}, data::{self, Place, Settings}, shell, library::{self, Library, Show, Sort}, gfx::{self, Effect, Gfx}, motion::{Camera, EASE, Follow, Held, bezier}, video::{Cmd, Player}};
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel, wgpu_30::wgpu};
 use slint_interpreter::{Compiler, ComponentDefinition, ComponentInstance, Struct, Value};
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, time::Instant};
@@ -13,6 +13,7 @@ mod keys;
 mod launch;
 mod page;
 mod proof;
+mod saves;
 mod settings;
 mod songs;
 mod themes;
@@ -63,7 +64,7 @@ struct App {
     rows: Rc<VecModel<Value>>, slices: Rc<VecModel<Value>>,
     sel: usize, query: String, count: usize,
     held: Held<i8>, last_pick: f64, fast_until: f64, fast: bool,
-    camera: Camera, following: bool, wheel: bool, mouse: (f64, f64), mouse_moved: bool,
+    camera: Camera, following: Follow, /** the selected game was in view on the last picture */ in_view: bool, /** the selected game, its slot, and where that was on the last picture of the grid */ stood: Option<(usize, usize, f32)>, wheel: bool, mouse: (f64, f64), mouse_moved: bool,
     picked_at: f64, quick: bool, rims: [wgpu::Texture; 3], lit: [i32; 3], lit_now: usize,
     slice_at: f64, slice_time: f32, slice_curve: [f32; 4], slide_at: f64, slide_new: bool, list_wide: f32, glide_until: f64,
     backs: HashMap<(usize, Cut), wgpu::Texture>, back_order: Vec<(usize, Cut)>, back_shown: Option<(usize, Cut)>, back_b: bool, asked: Vec<(usize, Cut)>, screen: (u32, u32),
@@ -74,7 +75,7 @@ struct App {
     keys_on: bool, keys_search: bool, typed: String, pad: bool, sony: bool, awake: bool,
     peek: bool, trail: Vec<(f32, f32, f64)>, aiming: bool, wait_hover: Option<(usize, f64)>,
     player: Option<Player>, pictures: Vec<Image>, /** by Steam id; None: it has none */ trailers: HashMap<u32, Option<String>>, trailers_asked: std::collections::HashSet<u32>,
-    tunes: songs::Tunes, part: usize, setting_rows: Rc<VecModel<Value>>,
+    tunes: songs::Tunes, saves: saves::Saves, part: usize, setting_rows: Rc<VecModel<Value>>,
     /// The description: its videos by row, the rows in view, the one that plays, and pictures not fetched yet.
     clips: Vec<Option<String>>, seen: std::collections::BTreeSet<usize>, clip: Option<usize>, about_pics: Vec<(usize, String)>,
     /// Work for other threads: `work` for pictures, `net` for downloads, so a slow download never holds up a picture.
@@ -309,8 +310,14 @@ impl App {
         self.set("count", num(self.count as f32));
         self.unglide = 3;
         if self.games.get(self.sel).is_some_and(|g| !g.shown) && let Some(&f) = list.first() { self.select(f) }
-        self.following = true;
+        self.follow(false);
         self.inst.window().request_redraw();
+    }
+    /// Something changed. With the keys the list keeps the selected game in the middle part. The mouse decides for itself
+    /// where the list is: then it only moves if the change took the game out of sight. `must`: also if it was not in view before.
+    fn follow(&mut self, must: bool) {
+        if self.by_keys { self.following = Follow::Middle }
+        else if (must || self.in_view) && self.following != Follow::Middle { self.following = Follow::Look }
     }
     /// Lines: the list is as wide as its longest name needs.
     fn widen_list(&mut self) {
@@ -331,7 +338,7 @@ impl App {
     fn tile(&mut self, i: usize, fresh: bool) {
         let (x, now) = (&self.lib.games[i], data::now());
         let empty = gfx::texture(&self.g.device, 1, 1);
-        let when = if x.played == 0 { "Not played yet".into() } else { library::when(data::day(now) - data::day(x.played)) };
+        let when = x.when(now, data::day);
         self.rows.push(Value::Struct(Struct::from_iter([
             ("name".into(), Value::String(x.name.as_str().into())), ("line".into(), Value::String(x.line(now, data::day).into())),
             ("hours".into(), Value::String(if x.seconds == 0 { "New".into() } else { format!("{} played", library::hours(x.seconds)) }.into())), ("when".into(), Value::String(when.into())),
@@ -385,7 +392,7 @@ impl App {
         self.slide_new = false;
         self.slide_at = -9.;
         if self.opens() == Opens::Always { self.open_game(true); self.peek = false; self.peek(true) }
-        self.following = true;
+        self.following = Follow::Middle;
         Ok(())
     }
     /// Normal mode or full screen, each with the theme chosen for it.
@@ -409,7 +416,12 @@ impl App {
         if self.keep && let Err(e) = data::save(&data::dir().join("settings.json"), &self.s) { data::log(&format!("could not save the settings: {e}")) }
     }
     /// Give a fresh theme everything it needs.
+    fn dress_progress(&self) {
+        let v: Vec<Value> = crate::progress::cards().into_iter().map(|(n, l, p)| Value::Struct(Struct::from_iter([("name".into(), Value::String(n.into())), ("line".into(), Value::String(l.into())), ("part".into(), num(p))]))).collect();
+        self.set("jobs", Value::Model(ModelRc::new(VecModel::from(v))));
+    }
     fn dress(&mut self) {
+        self.dress_progress();
         self.dress_looks();
         self.dress_collections();
         self.set("games", Value::Model(ModelRc::from(self.rows.clone())));
@@ -448,7 +460,7 @@ impl App {
         }
         if self.games.is_empty() { return }
         for (i, h, w) in MEASURED.take() {
-            if let Some(g) = self.games.get_mut(i) && (g.high, g.wide) != (h, w) { (g.high, g.wide) = (h, w); self.widen_list(); self.following = true }
+            if let Some(g) = self.games.get_mut(i) && (g.high, g.wide) != (h, w) { (g.high, g.wide) = (h, w); self.widen_list(); self.follow(false) }
         }
         if self.glide_until > 0. && now > self.glide_until { self.glide_until = 0.; self.set("glide", num(0.)) }
         if let Some((i, at)) = self.wait_hover && now >= at { self.wait_hover = None; self.hovered(i) }
@@ -493,14 +505,21 @@ impl App {
             if self.full { (from, size) = (Self::field(&p, "x"), Self::field(&p, "w")); content = Self::field(&e, "w") }
             else { (from, size, view) = (Self::field(&p, "y"), Self::field(&p, "h"), h); content = Self::field(&e, "h") }
         }
-        let max = (content - view).max(0.);
-        if self.following { self.camera.aim(from, size, view, content) }
-        if self.following || self.wheel || self.camera.pos > max {
+        let mut max = (content - view).max(0.);
+        let stands = (self.list() == List::Grid && !self.full).then_some((self.sel, self.games[self.sel].slot, from));
+        if let (Some(a), Some(b)) = (self.stood, stands) && (a.0, a.1) == (b.0, b.1) && a.2 != b.2 && self.in_view { self.camera.go_along(b.2 - a.2, now) }
+        self.stood = stands;
+        let along = self.camera.going_along(now, if self.glide_until > 0. && !self.calm { 0.5 / self.pace() } else { 0. });
+        // the list is shorter at once, its covers still have a way to go
+        if along { max = f32::INFINITY }
+        else if self.following != Follow::No { self.following = self.camera.follow(self.following, from, size, view, content) }
+        if !along { self.in_view = (0. ..view).contains(&(from + size / 2. - self.camera.target.clamp(0., max))) }
+        if along || self.following != Follow::No || self.wheel || self.camera.pos > max {
             self.camera.target = self.camera.target.clamp(0., max);
             if self.calm { (self.camera.pos, self.camera.speed) = (self.camera.target, 0.) }
             let going = self.camera.step(dt, max, stiff);
             self.set("camera", num(self.camera.pos));
-            if !going && t > 0.7 { self.following = false; self.wheel = false }
+            if !going && !along && t > 0.7 { self.following = Follow::No; self.wheel = false }
             moving = true;
         }
 
@@ -575,7 +594,7 @@ fn make(def: &ComponentDefinition, old: Option<&ComponentInstance>) -> R<Compone
     on("close", Box::new(|_| { app(|a| a.open_game(false)); Value::Void }))?;
     on("mute", Box::new(|_| { app(|a| a.mute()); Value::Void }))?;
     on("play", Box::new(|_| Value::Void))?;
-    on("wheel", Box::new(move |v| { let d = int(v); app(|a| { a.following = false; a.wheel = true; a.camera.target -= d * 1.6; a.inst.window().request_redraw() }); Value::Void }))?;
+    on("wheel", Box::new(move |v| { let d = int(v); app(|a| { a.following = Follow::No; a.wheel = true; a.camera.target -= d * 1.6; a.inst.window().request_redraw() }); Value::Void }))?;
     on("show-collection", Box::new(move |v| { let n = int(v) as usize; app(|a| a.within(n)); Value::Void }))?;
     on("sort-by", Box::new(move |v| { let n = int(v) as i32; app(|a| a.sort(n)); Value::Void }))?;
     on("action", Box::new(|v| { if let Some(Value::String(what)) = v.first() { let at = [v.get(1), v.get(2)].map(|x| match x { Some(Value::Number(n)) => *n as f32, _ => 0. }); app(|a| a.action(what, at)); } Value::Void }))?;
@@ -653,15 +672,18 @@ pub fn run(settings: Option<Settings>) -> R<()> {
         .filter_map(|l| { let mut p = l.split('"'); Some((p.nth(1)?.parse().ok()?, Some(p.nth(1)?.to_string()))) }).filter(|_| !keep).collect();
 
     let muted = s.muted;
+    let mut lib = lib;
+    // names that are still just the folder's, with a word at the end that is known as junk by now
+    for g in &mut lib.games { let c = crate::scan::clean_name(&g.name); if !c.is_empty() && c != g.name && g.dir.file_name().is_some_and(|d| d == g.name.as_str()) { g.name = c } }
     let sel = lib.games.iter().position(|x| x.name == s.selected).unwrap_or(0);
     let mut a = App {
         s, keep, driven: arg("--drive"), g: g.clone(), inst, looks, theme: first.clone(), full: false, themes, calm: false, sharp: 1., away: false, within: String::new(), newer: None, sure: None, catching: None, used: String::new(), lib, games: vec![], show: Show::All, add: Default::default(), edit: Default::default(), fetching: Default::default(), popup: "", popup_on: false, said: 0, fresh_until: 0., rows: Default::default(), slices: Default::default(), sel, query: String::new(), count: 0,
-        held: Held::default(), last_pick: -9., fast_until: 0., fast: false, camera: Camera::default(), following: false, wheel: false, mouse: (0., 0.), mouse_moved: false,
+        held: Held::default(), last_pick: -9., fast_until: 0., fast: false, camera: Camera::default(), following: Follow::No, in_view: true, stood: None, wheel: false, mouse: (0., 0.), mouse_moved: false,
         picked_at: 0., quick: false, rims, lit: [-1; 3], lit_now: 0, slice_at: 0., slice_time: 0.55, slice_curve: EASE, slide_at: -9., slide_new: false, list_wide: 0., glide_until: 0., screen,
         page: Camera::default(), page_moves: false, page_b: false, page_shown: None, about_at: 0., about_id: None, about_rows: Default::default(), about_left: Default::default(), player_asked: false, closed_at: 0., launching: false,
         focus: String::new(), in_page: false, by_keys: false, level: false, before: vec![], want: 0, ask: 0, push: 0, reveal: 0, done: 0, keys_on: false, keys_search: false, typed: String::new(), pad: false, sony: false, awake: true, peek: false, trail: vec![], aiming: false, wait_hover: None,
         backs: HashMap::new(), back_order: vec![], back_shown: None, back_b: false, asked: vec![], soft: None, open: false, opened_at: 0., trailer: 0, muted,
-        player: None, pictures: vec![], trailers, trailers_asked: Default::default(), tunes: Default::default(), part: 0, setting_rows: Default::default(), clips: vec![], seen: Default::default(), clip: None, about_pics: vec![], work, net, start, last: 0., unglide: 0,
+        player: None, pictures: vec![], trailers, trailers_asked: Default::default(), tunes: Default::default(), saves: Default::default(), part: 0, setting_rows: Default::default(), clips: vec![], seen: Default::default(), clip: None, about_pics: vec![], work, net, start, last: 0., unglide: 0,
         script: arg("--proof").then(Script::default), first_frame: None, pictures_ready: None, waiting: 0,
     };
     for i in 0..a.lib.games.len() { a.tile(i, false) }
@@ -673,9 +695,11 @@ pub fn run(settings: Option<Settings>) -> R<()> {
     a.glide_until = 0.;
     a.select(sel);
     if keep { if a.s.look_at_start || a.lib.games.is_empty() { a.look_for_games() } a.fetch_missing() }
-    a.following = true;
+    a.following = Follow::Middle;
     // the first look: the theme chosen for this mode
     if full || first != "glow" { a.mode(full) }
+    // hours were copied from Playnite before every single time played was kept: once more, without asking again
+    if keep && !a.driven && a.lib.games.iter().any(|g| g.played > 0) && a.lib.games.iter().all(|g| g.plays.is_empty()) && a.copy_plays() { a.save() }
     a.played();
     a.jumps();
     if keep && !a.driven && a.s.updates { a.look_for_update(false) }
@@ -715,11 +739,18 @@ pub fn run(settings: Option<Settings>) -> R<()> {
     if tray { shell::tray(true); if quiet { handle.window().with_winit_window(|w| w.set_visible(false)); } }
     slint::run_event_loop_until_quit()?;
     shell::tray(false);
-    app(|a| a.save());
+    let back_up = app(|a| { a.save(); a.keep && !a.driven && a.s.backup }) == Some(true);
+    if back_up && !saves::NO_BACKUP.load(std::sync::atomic::Ordering::Relaxed) { crate::backup::send() }
     // leave at once: taking the graphics down piece by piece while the card still draws the last picture
     // crashes inside Direct3D (0x87A), and Windows frees everything anyway
     std::process::exit(0)
 }
+
+/// The installer needs this one gone.
+pub fn leave() { saves::NO_BACKUP.store(true, std::sync::atomic::Ordering::Relaxed); let _ = slint::quit_event_loop(); }
+
+/// The cards at the top right follow what is going on.
+pub fn show_progress() { edit::later(|a| a.dress_progress()) }
 
 /// Someone started the launcher again: show this one.
 pub fn come_forward() {

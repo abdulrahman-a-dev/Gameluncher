@@ -1,0 +1,249 @@
+//! Copies of game saves and of the library, on this PC and in the player's own Google Drive.
+//! Ludusavi knows where nearly every game keeps its saves; rclone brings them to Google. Neither ever deletes a save.
+use crate::{data::{self, Settings}, library::{Game, Library}, progress::Job, scan, shell, tools::{LUDUSAVI, RCLONE}};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{ffi::OsStr, io::{BufRead, BufReader}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::atomic::{AtomicBool, Ordering::Relaxed}, time::{Duration, Instant}};
+
+/// How the last one went. `cloud`: it is in Google Drive too.
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Last { pub at: i64, pub games: u64, pub cloud: bool, pub problem: String }
+fn note() -> PathBuf { data::dir().join("backup.json") }
+pub fn last() -> Last { if note().exists() { data::load(&note()) } else { Last::default() } }
+
+pub fn folder(s: &Settings) -> PathBuf { s.backup_to.clone().unwrap_or_else(|| data::dir().join("backups")) }
+fn saves(s: &Settings) -> PathBuf { folder(s).join("saves") }
+
+/// One backup at a time, also when the launcher and a game's watcher want one at the same moment.
+struct Turn(windows::Win32::Foundation::HANDLE);
+impl Turn {
+    fn wait() -> Option<Self> {
+        use windows::Win32::{Foundation::*, System::Threading::*};
+        unsafe {
+            let h = CreateMutexW(None, false, &windows::core::HSTRING::from("Local\\Gameluncher backup")).ok()?;
+            if [WAIT_OBJECT_0, WAIT_ABANDONED].contains(&WaitForSingleObject(h, 600_000)) { Some(Self(h)) } else { let _ = CloseHandle(h); None }
+        }
+    }
+}
+impl Drop for Turn { fn drop(&mut self) { unsafe { let _ = windows::Win32::System::Threading::ReleaseMutex(self.0); let _ = windows::Win32::Foundation::CloseHandle(self.0); } } }
+
+/// Backs up the saves of one game or of all, then the library, then sends what is new to Google Drive.
+pub fn run(only: Option<u32>, job: &Job) -> Result<Last, String> {
+    let _turn = Turn::wait().ok_or("another backup does not end")?;
+    let (s, lib): (Settings, Library) = (data::load(&data::dir().join("settings.json")), data::load(&data::dir().join("library.json")));
+    let mut l = Last { at: data::now(), ..last() };
+    let r = (|| {
+        job.now("Looking for saves");
+        let games: Vec<&Game> = lib.games.iter().filter(|g| only.is_none_or(|id| g.id == id)).collect();
+        let names = titles(&lib, &games)?;
+        let n = keep_saves(&lib, &saves(&s), &names.into_iter().flatten().collect::<Vec<_>>())?;
+        if only.is_none() { l.games = n }
+        keep_library(&folder(&s))?;
+        l.cloud = false;
+        if signed_in() { job.now("Google Drive"); cloud(&folder(&s), true, job)?; l.cloud = true }
+        Ok(())
+    })();
+    l.problem = r.as_ref().err().cloned().unwrap_or_default();
+    let _ = data::save(&note(), &l);
+    r.map(|_| l)
+}
+/// Goes on when the launcher has closed.
+pub fn send() { if let Ok(me) = std::env::current_exe() { let _ = Command::new(me).arg("--backup").spawn(); } }
+/// For the programs without a window: how it went is only noted.
+pub fn quiet(only: Option<u32>) { let s: Settings = data::load(&data::dir().join("settings.json")); if s.backup && LUDUSAVI.here() { let _ = run(only, &Job::new("Backup")); } }
+
+// ---- Ludusavi
+
+fn ludusavi(lib: &Library, args: &[&OsStr]) -> Result<Value, String> {
+    let home = data::dir().join("tools/ludusavi-settings");
+    let roots: Vec<Value> = scan::steam_libraries().iter().map(|p| json!({ "store": "steam", "path": p })).chain(lib.folders.iter().map(|p| json!({ "store": "other", "path": p }))).collect();
+    // JSON is also YAML
+    let c = json!({ "release": { "check": false }, "manifest": { "enable": true }, "roots": roots, "cloud": { "synchronize": false },
+        "backup": { "path": home.join("unused"), "format": { "chosen": "zip" }, "retention": { "full": 5, "differential": 0 } }, "restore": { "path": home.join("unused") } });
+    std::fs::create_dir_all(&home).and_then(|_| std::fs::write(home.join("config.yaml"), c.to_string())).map_err(|e| e.to_string())?;
+    let o = LUDUSAVI.run().arg("--config").arg(&home).args(["--try-manifest-update", "--no-interactive"]).args(args).stdin(Stdio::null()).output().map_err(|e| format!("Ludusavi: {e}"))?;
+    // some games failing is no reason to say nothing about the others
+    serde_json::from_slice(&o.stdout).map_err(|_| { let e = String::from_utf8_lossy(&o.stderr); format!("Ludusavi: {}", e.lines().find(|l| !l.trim().is_empty()).unwrap_or("no answer")) })
+}
+/// What Ludusavi calls each game, None for those it does not know.
+fn titles(lib: &Library, games: &[&Game]) -> Result<Vec<Option<String>>, String> {
+    if games.is_empty() { return Ok(vec![]) }
+    let ask: Vec<Value> = games.iter().map(|g| json!({ "findTitle": match g.steam { Some(id) => json!({ "names": [], "steamId": id }), None => json!({ "names": [g.name], "normalized": true }) } })).collect();
+    let v = ludusavi(lib, &["api".as_ref(), json!({ "requests": ask }).to_string().as_ref()])?;
+    Ok((0..games.len()).map(|i| v["responses"][i]["findTitle"]["titles"][0].as_str().map(String::from)).collect())
+}
+/// How many of these games have saves here.
+fn keep_saves(lib: &Library, to: &Path, names: &[String]) -> Result<u64, String> {
+    // without a name it would take every game it has ever heard of
+    if names.is_empty() { return Ok(0) }
+    let args: Vec<&OsStr> = ["backup", "--api", "--force", "--path"].iter().map(|a| a.as_ref()).chain([to.as_os_str()]).chain(names.iter().map(|n| n.as_ref())).collect();
+    let v = ludusavi(lib, &args)?;
+    let bad: Vec<&str> = v["games"].as_object().into_iter().flatten().filter(|g| g.1["files"].as_object().is_some_and(|f| f.values().any(|f| f["failed"] == true))).map(|g| g.0.as_str()).collect();
+    if !bad.is_empty() { return Err(format!("some saves of {} could not be read", bad.join(", "))) }
+    Ok(v["overall"]["processedGames"].as_u64().unwrap_or(0))
+}
+/// The backups of one game: the name of each, and when it was made in seconds since 1970. The newest first.
+pub fn list(id: u32) -> Result<Vec<(String, i64)>, String> {
+    let (s, lib): (Settings, Library) = (data::load(&data::dir().join("settings.json")), data::load(&data::dir().join("library.json")));
+    if !saves(&s).exists() { return Ok(vec![]) }
+    let Some(name) = titles(&lib, &lib.games.iter().filter(|g| g.id == id).collect::<Vec<_>>())?.into_iter().flatten().next() else { return Err("Ludusavi does not know where this game keeps its saves".into()) };
+    let v = ludusavi(&lib, &["backups".as_ref(), "--api".as_ref(), "--path".as_ref(), saves(&s).as_os_str(), name.as_ref()])?;
+    Ok(versions(&v, &name))
+}
+fn versions(v: &Value, name: &str) -> Vec<(String, i64)> {
+    let mut l: Vec<(String, i64)> = v["games"][name]["backups"].as_array().into_iter().flatten().filter_map(|b| Some((b["name"].as_str()?.into(), data::time(b["when"].as_str()?)?))).collect();
+    l.sort_by_key(|b| -b.1);
+    l
+}
+/// Puts one backup in place of the saves there are now. Those are kept in `before-restore` first; if that fails, nothing is replaced.
+pub fn restore(id: u32, which: &str) -> Result<(), String> {
+    let _turn = Turn::wait().ok_or("another backup does not end")?;
+    let (s, lib): (Settings, Library) = (data::load(&data::dir().join("settings.json")), data::load(&data::dir().join("library.json")));
+    let name = titles(&lib, &lib.games.iter().filter(|g| g.id == id).collect::<Vec<_>>())?.into_iter().flatten().next().ok_or("Ludusavi does not know this game")?;
+    keep_saves(&lib, &folder(&s).join("before-restore"), std::slice::from_ref(&name))?;
+    let v = ludusavi(&lib, &["restore".as_ref(), "--api".as_ref(), "--force".as_ref(), "--path".as_ref(), saves(&s).as_os_str(), "--backup".as_ref(), which.as_ref(), name.as_ref()])?;
+    if v["overall"]["processedGames"].as_u64().unwrap_or(0) == 0 || v["errors"].is_object() { return Err("Ludusavi could not put it back".into()) }
+    Ok(())
+}
+
+// ---- the library
+
+/// A small zip file that Settings > App > Restore reads. One a day, the last ten stay.
+fn keep_library(to: &Path) -> Result<(), String> {
+    let (dir, home) = (to.join("library"), data::dir());
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let (file, new) = (dir.join(format!("Gameluncher {}.zip", data::today())), dir.join("new.zip"));
+    let mut args: Vec<&OsStr> = vec!["-a".as_ref(), "-cf".as_ref(), new.as_os_str(), "-C".as_ref(), home.as_os_str()];
+    args.extend(["library.json", "settings.json", "themes"].iter().filter(|n| home.join(n).exists()).map(|n| AsRef::<OsStr>::as_ref(*n)));
+    shell::tar(&args).and_then(|_| std::fs::rename(&new, &file).map_err(|e| e.to_string())).map_err(|e| format!("the library: {e}"))?;
+    let mut old: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Gameluncher 20"))).collect();
+    old.sort();
+    for p in old.iter().rev().skip(10) { let _ = std::fs::remove_file(p); }
+    Ok(())
+}
+
+// ---- Google Drive
+
+const TOKEN: &str = "Gameluncher Google Drive";
+/// The player's own "ID secret" from Google, if the one of rclone gets too slow.
+pub const OWN: &str = "Gameluncher Google ID";
+pub fn signed_in() -> bool { data::secret(TOKEN).is_some() }
+pub fn sign_out() -> Result<(), String> { data::set_secret(TOKEN, "") }
+fn own() -> Option<(String, String)> { data::secret(OWN)?.split_once(' ').map(|(a, b)| (a.trim().into(), b.trim().into())) }
+
+/// Google asks in the browser. The answer is kept by Windows, never in our files.
+pub fn sign_in(stop: &AtomicBool) -> Result<(), String> {
+    let conf = data::dir().join("tools/sign-in.conf");
+    let _ = std::fs::remove_file(&conf);
+    // "drive.file": it sees only what it put there itself
+    let mut c = RCLONE.run();
+    c.env("RCLONE_CONFIG", &conf).args(["config", "create", "gameluncher", "drive", "scope=drive.file", "config_is_local=true"]);
+    match own() { Some((id, secret)) => { c.arg(format!("client_id={id}")).arg(format!("client_secret={secret}")); } None => { c.arg("config_shared_client_id=true"); } }
+    let r = (|| {
+        let mut p = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+        let from = Instant::now();
+        while p.try_wait().map_err(|e| e.to_string())?.is_none() {
+            if stop.load(Relaxed) || from.elapsed() > Duration::from_secs(300) { let _ = p.kill(); let _ = p.wait(); return Err("You are not signed in to Google Drive".into()) }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let t = std::fs::read_to_string(&conf).unwrap_or_default();
+        data::set_secret(TOKEN, token(&t).ok_or("Google did not let the launcher in")?)
+    })();
+    let _ = std::fs::remove_file(conf);
+    r
+}
+fn token(conf: &str) -> Option<&str> { conf.lines().find_map(|l| l.strip_prefix("token = ")).map(str::trim).filter(|t| t.starts_with('{')) }
+
+/// Copies what is new, `up` to Google Drive or back. Never deletes: a new, empty PC must not empty the one good copy.
+fn cloud(dir: &Path, up: bool, job: &Job) -> Result<(), String> {
+    let mut c = RCLONE.run();
+    c.env("RCLONE_CONFIG", "");
+    let there = match std::env::var("GAMELUNCHER_CLOUD") {
+        Ok(p) => p, // a folder instead of Google, for tests
+        Err(_) => {
+            c.env("RCLONE_CONFIG_GAMELUNCHER_TYPE", "drive").env("RCLONE_CONFIG_GAMELUNCHER_SCOPE", "drive.file").env("RCLONE_CONFIG_GAMELUNCHER_TOKEN", data::secret(TOKEN).ok_or("not signed in")?);
+            if let Some((id, secret)) = own() { c.env("RCLONE_CONFIG_GAMELUNCHER_CLIENT_ID", id).env("RCLONE_CONFIG_GAMELUNCHER_CLIENT_SECRET", secret); }
+            "gameluncher:Gameluncher".into()
+        }
+    };
+    let (from, to) = if up { (dir.as_os_str(), there.as_ref()) } else { (AsRef::<OsStr>::as_ref(&there), dir.as_os_str()) };
+    c.arg("copy").arg(from).arg(to).args(["--exclude", "/before-restore/**", "--exclude", "new.zip", "--use-json-log", "--stats", "300ms", "--stats-log-level", "NOTICE", "--contimeout", "15s", "--retries", "2"]);
+    // coming back, a newer file here stays
+    if !up { c.arg("--update"); }
+    let mut p = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| format!("rclone: {e}"))?;
+    let mut why = String::new();
+    for l in BufReader::new(p.stderr.take().unwrap()).lines().map_while(Result::ok) {
+        let Ok(v) = serde_json::from_str::<Value>(&l) else { continue };
+        if let Some(of) = v["stats"]["totalBytes"].as_u64().filter(|n| *n > 0) { job.bytes(v["stats"]["bytes"].as_u64().unwrap_or(0), of, false) }
+        if ["error", "critical"].contains(&v["level"].as_str().unwrap_or("")) { why = v["msg"].as_str().unwrap_or("").trim().into() }
+    }
+    let s = p.wait().map_err(|e| e.to_string())?;
+    // 3: the folder is not there. Nothing was ever sent, so there is nothing to bring back
+    if s.success() || !up && s.code() == Some(3) { return Ok(()) }
+    Err(if why.contains("invalid_grant") || why.contains("token") { "Google Drive wants you to sign in again".into() } else { format!("Google Drive: {}", why.chars().take(160).collect::<String>()) })
+}
+/// Everything in Google Drive that is not here.
+pub fn fetch(job: &Job) -> Result<(), String> {
+    let _turn = Turn::wait().ok_or("another backup does not end")?;
+    let to = folder(&data::load(&data::dir().join("settings.json")));
+    std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+    cloud(&to, false, job)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reads_what_the_tools_say() {
+        let v = json!({ "games": { "Mad Max": { "backups": [{ "name": "backup-1.zip", "when": "1970-01-01T00:01:00Z" }, { "name": "backup-2.zip", "when": "1970-01-02T00:00:00.5Z" }, { "when": 1 }] } } });
+        assert_eq!(versions(&v, "Mad Max"), [("backup-2.zip".to_string(), 86400), ("backup-1.zip".into(), 60)]);
+        assert!(versions(&v, "Other").is_empty());
+        assert_eq!(token("[a]\ntype = drive\ntoken = {\"access_token\":\"x\"}\n"), Some("{\"access_token\":\"x\"}"));
+        assert_eq!(token("[a]\ntype = drive\n"), None);
+    }
+    /// With Ludusavi and rclone in the `tools` of an empty data folder, and a folder that stands in for Google Drive:
+    /// `GAMELUNCHER_DATA=... GAMELUNCHER_CLOUD=... cargo test there_and_back -- --ignored`
+    #[test]
+    #[ignore = "needs the tools in a throwaway data folder"]
+    fn a_save_goes_there_and_back() {
+        let sky = PathBuf::from(std::env::var("GAMELUNCHER_CLOUD").expect("a folder instead of Google"));
+        assert!(std::env::var("GAMELUNCHER_DATA").is_ok_and(|d| !d.is_empty()) && !data::dir().join("library.json").exists(), "never with real games");
+        // a game of 2000 that nobody here has: it keeps its one save beside itself
+        let (all, name) = (data::dir().join("games"), "Army Men: Sarge's Heroes");
+        let home = all.join("Army Men Sarge's Heroes");
+        let save = home.join("GameState.dat");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(&save, "level 1").unwrap();
+        let mut lib = Library::default();
+        (lib.folders, lib.games) = (vec![all], vec![Game { id: 7, name: name.into(), dir: home, ..Default::default() }, Game { id: 8, name: "No Such Game Anywhere 9".into(), ..Default::default() }]);
+        data::save(&data::dir().join("library.json"), &lib).unwrap();
+        data::save(&data::dir().join("settings.json"), &Settings::default()).unwrap();
+        let job = Job::new("test");
+        let l = run(None, &job).unwrap();
+        assert_eq!((l.games, l.problem.as_str()), (1, ""));
+        std::thread::sleep(Duration::from_millis(1100)); // backups are named by the second
+        std::fs::write(&save, "level 2").unwrap();
+        run(Some(7), &job).unwrap();
+        let v = list(7).unwrap();
+        assert_eq!(v.len(), 2, "{v:?}");
+        assert!(v[0].1 >= v[1].1 && (data::now() - v[0].1).abs() < 60, "{v:?}");
+        assert!(list(8).is_err());
+        // the older one comes back, and the one it replaces is kept
+        std::fs::write(&save, "broken").unwrap();
+        restore(7, &v[1].0).unwrap();
+        assert_eq!(std::fs::read_to_string(&save).unwrap(), "level 1");
+        let s = Settings::default();
+        assert!(folder(&s).join("before-restore").read_dir().unwrap().count() > 0);
+        // to the cloud, and to a new PC that has nothing
+        cloud(&folder(&s), true, &job).unwrap();
+        assert!(sky.join("saves").exists() && sky.join("library").read_dir().unwrap().count() == 1 && !sky.join("before-restore").exists());
+        std::fs::remove_dir_all(folder(&s)).unwrap();
+        std::fs::create_dir_all(folder(&s)).unwrap();
+        cloud(&folder(&s), true, &job).unwrap();
+        assert!(sky.join("saves").read_dir().unwrap().count() > 0, "an empty PC empties nothing");
+        fetch(&job).unwrap();
+        restore(7, &list(7).unwrap()[0].0).unwrap();
+        assert_eq!(std::fs::read_to_string(&save).unwrap(), "level 2");
+    }
+}

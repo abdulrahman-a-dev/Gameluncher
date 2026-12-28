@@ -14,9 +14,13 @@ pub fn bezier([a, b, c, d]: [f32; 4], x: f32) -> f32 {
 }
 pub const EASE: [f32; 4] = [0.2, 0.9, 0.25, 1.];
 
+/// Whether the list scrolls to the selected game.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Follow { #[default] No, /** something changed while the mouse was in use: only if the game is out of sight now */ Look, /** that was so, and it is on its way */ Show, /** keys and controller: it stays in the middle part */ Middle }
+
 /// Critically damped spring. Speed carries over when the target changes, so it never snaps.
 #[derive(Default)]
-pub struct Camera { pub pos: f32, pub speed: f32, pub target: f32 }
+pub struct Camera { pub pos: f32, pub speed: f32, pub target: f32, /** since when it goes along with the covers, how far, and how much of that is done */ along: Option<(f64, f32, f32)> }
 
 impl Camera {
     /// The mockup's stiffness.
@@ -28,6 +32,28 @@ impl Camera {
         let a = from - self.pos;
         let want = if a < m { from - m } else if a + size > view - m { from + size + m - view } else { self.pos };
         self.target = want.clamp(0., (content - view).max(0.));
+    }
+    /// Aims at the item if it has to, and says how to go on.
+    pub fn follow(&mut self, f: Follow, from: f32, size: f32, view: f32, content: f32) -> Follow {
+        if f == Follow::Middle { self.aim(from, size, view, content); return f }
+        let max = (content - view).max(0.);
+        let at = self.target.clamp(0., max);
+        if f == Follow::No || f == Follow::Look && (0. ..view).contains(&(from + size / 2. - at)) { return Follow::No }
+        self.target = if from < at { from } else { at.max(from + size - view) }.clamp(0., max);
+        Follow::Show
+    }
+    /// The covers glide to other rows because there is more or less room. The list goes exactly along with the selected one,
+    /// which so stays where it is on the screen. Going back, everything is where it was. Halfway, the rest is still to be done.
+    pub fn go_along(&mut self, by: f32, now: f64) { let rest = self.along.map_or(0., |a| a.1 - a.2); self.along = Some((now, rest + by, 0.)) }
+    /// True while it goes along; `time` is how long the covers take, in seconds.
+    pub fn going_along(&mut self, now: f64, time: f32) -> bool {
+        let Some((from, by, done)) = self.along else { return false };
+        let p = if time > 0. { ((now - from) as f32 / time).min(1.) } else { 1. };
+        let to = by * bezier(EASE, p);
+        self.pos += to - done;
+        self.target += to - done;
+        self.along = (p < 1.).then_some((from, by, to));
+        true
     }
     /// Returns true while still moving.
     pub fn step(&mut self, mut dt: f32, max: f32, w: f32) -> bool {
@@ -103,6 +129,33 @@ mod tests {
         assert!(biggest < 236. / 5., "moved {biggest} px in one frame");
         assert_eq!(off, 0, "selected game left the screen");
         assert!((c.pos - (content - view)).abs() < 1.);
+    }
+    #[test]
+    fn the_mouse_does_not_scroll_the_list() {
+        // a cover near the lower edge, chosen with the mouse, and then something happens
+        let mut c = Camera { pos: 500., speed: 0., target: 500., along: None };
+        assert_eq!((c.follow(Follow::Look, 1200., 300., 1000., 5000.), c.target), (Follow::No, 500.));
+        // with the keys it goes to the middle part, as before
+        assert_eq!(c.follow(Follow::Middle, 1200., 300., 1000., 5000.), Follow::Middle);
+        assert_eq!(c.target, 850.);
+        // the list changed and the game is out of sight: it comes back into view, no further
+        let mut c = Camera { pos: 500., speed: 0., target: 500., along: None };
+        assert_eq!((c.follow(Follow::Look, 2000., 300., 1000., 5000.), c.target), (Follow::Show, 1300.));
+        c.pos = 1200.;
+        assert_eq!((c.follow(Follow::Show, 2000., 300., 1000., 5000.), c.target), (Follow::Show, 1300.), "it does not stop half way");
+    }
+    #[test]
+    fn making_room_leaves_the_game_where_it_is() {
+        // the side panel opens, half way it closes again; the wheel turned a little in between
+        let mut c = Camera { pos: 416., target: 416., ..Default::default() };
+        c.go_along(787., 0.);
+        for i in 1..=15 { assert!(c.going_along(i as f64 * 0.01, 0.5)) }
+        assert!(c.pos > 600. && c.pos < 416. + 787., "{}", c.pos);
+        c.go_along(-787., 0.15);
+        for i in 1..=60 { c.going_along(0.15 + i as f64 * 0.01, 0.5); }
+        assert!((c.pos - 416.).abs() < 0.1 && (c.target - 416.).abs() < 0.1 && !c.going_along(2., 0.5), "{}", c.pos);
+        c.go_along(100., 3.);
+        assert!(c.going_along(3., 0.) && c.pos.round() == 516., "without a movement: at once");
     }
     #[test]
     fn heading_for_the_page_is_not_choosing() {

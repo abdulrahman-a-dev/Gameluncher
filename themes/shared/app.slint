@@ -48,7 +48,14 @@ export struct Pic { picture: image, label: string, size: string, chosen: bool, g
 export struct Place { x: length, y: length, w: length, h: length }
 export struct Slice { x: length, w: length }
 
+// something that is downloaded or worked on now. part: 0 to 1, -1 when nobody knows, -2 for "and 2 more"
+export struct Job { name: string, line: string, part: float }
+
+export struct Fact { k: string, v: string }
+export struct Bar12 { part: float, text: string }
+
 export global App {
+    in property <[Job]> jobs;            // `Popups` shows them
     in property <[Game]> games;          // fixed order; `slot` is the place on screen
     in property <int> count;
     in property <int> selected;
@@ -97,6 +104,9 @@ export global App {
     in property <string> trailer-word: "Trailer on";
     in property <float> volume;          // 0 to 1
     in property <bool> level;            // left and right change the volume now
+    in property <[Fact]> facts;          // about the time played: "Played in total", "5 h 35 min"
+    in property <[Bar12]> bars;          // the last twelve weeks or months, or nothing
+    in property <string> bars-title;
     in property <string> about-short;
     in property <string> about-by;
     in property <string> about-date;
@@ -143,6 +153,7 @@ export global App {
     in property <string> edit-note;
     in property <int> edit-tab;          // 0 background, 1 cover, 2 logo, 3 music, 4 the game itself: its lines are in `settings`
     in property <[Pic]> pics;
+    in property <string> sharp-word;     // what the button for a blurry picture says, or ""
     in property <string> steam-page;
     in property <bool> steam-open;       // looking for the right game on Steam
     in property <string> steam-words;

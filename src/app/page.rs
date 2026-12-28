@@ -58,7 +58,8 @@ impl App {
         self.set("page-scroll", num(0.));
         self.set("open", Value::Bool(on));
         if !on { self.tune() }
-        self.following = true;
+        // a slice widens until it is the page, so the list has to go along
+        if self.list() == List::Strips { self.following = Follow::Middle } else { self.follow(on) }
         self.inst.window().request_redraw();
     }
     /// The open page is about the selected game now: trailer and description start over, after a moment of rest.
@@ -102,7 +103,7 @@ impl App {
     fn keep_trailer(&self) {
         let Some(g) = self.lib.games.get(self.sel) else { return };
         let (Some(Some(url)), dir, name) = (g.steam.and_then(|s| self.trailers.get(&s).cloned()), self.files(self.sel).dir().to_path_buf(), g.name.clone()) else { return };
-        if self.keep && self.s.keep_trailers && !trailer::kept(&dir) { let _ = self.net.send(Box::new(move || if let Err(e) = trailer::keep(&url, &dir) { data::log(&format!("trailer of {name} was not kept: {e}")) })); }
+        if self.keep && self.s.keep_trailers && !trailer::kept(&dir) { let _ = self.net.send(Box::new(move || if let Err(e) = trailer::keep(&url, &dir, &crate::progress::Job::new(&format!("Trailer: {name}"))) { data::log(&format!("trailer of {name} was not kept: {e}")) })); }
     }
     /// A minimized window is silent.
     pub fn asleep(&mut self) {
@@ -116,6 +117,7 @@ impl App {
         let Some((id, steam)) = self.lib.games.get(self.sel).map(|g| (g.id, g.steam)) else { return };
         if self.about_id == Some(id) { return }
         self.about_id = Some(id);
+        self.dress_stats();
         (self.page.target, self.page_moves) = (0., true);
         self.dress_about(&About::default());
         let _ = self.trailer_of(self.sel);
@@ -124,6 +126,17 @@ impl App {
             let a = match steam { Some(s) => about::load(&file, s), None => None };
             edit::later(move |x| if x.about_id == Some(id) { let none = About { short: format!("Steam has no description of {name}."), ..Default::default() }; x.dress_about(a.as_ref().unwrap_or(&none)) });
         }));
+    }
+    /// Total, last time, how often, and when: at the top of the page's lower part.
+    pub fn dress_stats(&self) {
+        let Some(g) = self.lib.games.get(self.sel) else { return };
+        let s = crate::stats::of(g, data::now(), data::day);
+        let most = s.bars.iter().map(|b| b.1).max().unwrap_or(1).max(1) as f32;
+        let text = |t: String| Value::String(t.into());
+        let list = |v: Vec<Value>| Value::Model(ModelRc::new(VecModel::from(v)));
+        self.set("facts", list(s.facts.into_iter().map(|(k, v)| Value::Struct(Struct::from_iter([("k".into(), text(k.into())), ("v".into(), text(v))]))).collect()));
+        self.set("bars", list(s.bars.into_iter().map(|(k, n)| Value::Struct(Struct::from_iter([("part".into(), num(n as f32 / most)), ("text".into(), text(format!("{k}: {}", if n == 0 { "not played".into() } else { crate::stats::length(n) })))]))).collect()));
+        self.set("bars-title", text(s.title));
     }
     pub fn dress_about(&mut self, a: &About) {
         for (n, v) in [("about-short", &a.short), ("about-by", &a.by), ("about-date", &a.date), ("about-type", &a.kinds)] { self.set(n, Value::String(v.as_str().into())) }
@@ -149,12 +162,16 @@ impl App {
     fn fetch_about_pics(&mut self) {
         let (Some(id), files) = (self.about_id, self.files(self.sel)) else { return };
         let most = (760. * self.inst.window().scale_factor()) as u32;
+        let job = std::sync::Arc::new(crate::progress::Job::steps("Pictures of the description", self.about_pics.len(), "pictures"));
         for (i, url) in std::mem::take(&mut self.about_pics) {
+            let job = job.clone();
             // kept under the last part of its address, which is different for every picture
             let name = url.split('?').next().unwrap_or("").rsplit('/').next().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').collect::<String>();
             let (d, q, file) = (self.g.device.clone(), self.g.queue.clone(), files.made(&format!("about-{name}")));
             let _ = self.net.send(Box::new(move || {
                 let b = std::fs::read(&file).ok().or_else(|| { let b = net::get(&url, "").ok()?; let _ = std::fs::create_dir_all(file.parent()?).and_then(|_| std::fs::write(&file, &b)); Some(b) });
+                job.step();
+                drop(job);
                 let Some(p) = b.and_then(|b| gfx::decode(&b)) else { return };
                 let (w, h) = p.dimensions();
                 let t = gfx::upload(&d, &q, if w > most { gfx::fill(&p, most, (h * most / w).max(1)) } else { p });

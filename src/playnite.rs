@@ -1,5 +1,6 @@
 //! Hours from Playnite, copied once. Its files are only read. They are a LiteDB 4 database: pages of 4096 bytes with
 //! one BSON document per game, long documents going on in extra pages.
+use crate::data;
 use std::{collections::HashMap, path::PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -12,6 +13,17 @@ pub fn games() -> Result<Vec<Old>, String> {
     let p = file().ok_or("Playnite is not on this PC")?;
     // Playnite keeps its library to itself while it runs
     std::fs::read(&p).map(|b| read(&b)).map_err(|e| if e.raw_os_error() == Some(32) { "close Playnite first, then try again".into() } else { e.to_string() })
+}
+
+/// Every time a game was played, by its name, from the add-on GameActivity.
+pub fn plays() -> Vec<(String, Vec<(i64, u64)>)> {
+    let Some(d) = file().and_then(|f| Some(f.parent()?.parent()?.join("ExtensionsData/afbb1a0d-04a1-4d0c-9afa-c6e42ca855b4/GameActivity"))) else { return vec![] };
+    std::fs::read_dir(d).into_iter().flatten().flatten().filter_map(|e| one_game(&std::fs::read(e.path()).ok()?)).collect()
+}
+fn one_game(b: &[u8]) -> Option<(String, Vec<(i64, u64)>)> {
+    let v: serde_json::Value = serde_json::from_slice(b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(b)).ok()?;
+    let v2 = v["Items"].as_array()?.iter().filter_map(|i| Some((data::time(i["DateSession"].as_str()?)?, i["ElapsedSeconds"].as_u64()?))).collect();
+    Some((v["Name"].as_str()?.into(), v2))
 }
 
 fn u16_at(b: &[u8], i: usize) -> Option<usize> { Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?) as usize) }
@@ -87,6 +99,12 @@ fn fields(d: &[u8]) -> HashMap<String, V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reads_every_time_played() {
+        let j = "\u{feff}{\"Name\":\"Mad Max\",\"Items\":[{\"DateSession\":\"1970-01-02T01:01:05.0674343Z\",\"ElapsedSeconds\":116},{\"DateSession\":\"\",\"ElapsedSeconds\":1}]}";
+        assert_eq!(one_game(j.as_bytes()), Some(("Mad Max".into(), vec![(90065, 116)])));
+        assert_eq!(one_game(b"{}"), None);
+    }
     #[test]
     fn reads_a_game_over_two_pages() {
         let mut doc = vec![0u8; 4];

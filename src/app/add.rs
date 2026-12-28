@@ -85,6 +85,7 @@ impl App {
             "list" => self.peek(true),
             "play" => self.play(),
             "reset-part" => self.reset_part(),
+            "sharpen" => self.sharpen_one(),
             "forget-song" => self.forget_song(),
             "get-tool" => self.get_tool(),
             "search" => { self.typing_search(true); let q = self.query.clone(); self.set_typed(q); self.keyboard(true) }
@@ -159,7 +160,7 @@ impl App {
         if self.lib.games.iter().all(|g| g.played == 0 && g.seconds == 0) && crate::playnite::file().is_some() { self.tell("Hours from Playnite can be copied. Click here.", "playnite") }
         self.search("");
         if let Some(i) = (0..self.games.len()).filter(|&i| self.games[i].shown).min_by_key(|&i| self.games[i].slot) { self.select(i) }
-        self.following = true;
+        self.follow(true);
         self.dress_add();
         self.save();
         self.fetch_missing();
@@ -229,7 +230,7 @@ impl App {
         if new.is_empty() {
             self.say(&format!("{} is already in your library", first.name));
             let same = self.lib.games.iter().position(|g| g.exe.is_none() && g.steam == first.steam || g.exe.as_ref().is_some_and(|x| first.exes.contains(x)));
-            if let Some(i) = same { self.search(""); self.select(i); self.following = true }
+            if let Some(i) = same { self.search(""); self.select(i); self.follow(true) }
             return;
         }
         let (sure, ask): (Vec<Found>, Vec<Found>) = new.into_iter().partition(|f| f.ready);

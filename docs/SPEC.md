@@ -29,7 +29,7 @@ Owner's goals:
 
 It fails if it stutters, if it adds a wrong game, exe or blurry picture without saying so, or if it slows down the game being played.
 
-Not in the first version (proposed): Mac, Linux, buying games, cloud sync, friends, emulators, finding Riot and Xbox games automatically (drop a shortcut instead).
+Not in the first version (proposed): Mac, Linux, buying games, friends, emulators, finding Riot and Xbox games automatically (drop a shortcut instead).
 
 ## 2. Things the owner rejected (do not bring back)
 | Rejected | Wanted instead |
@@ -45,6 +45,7 @@ Not in the first version (proposed): Mac, Linux, buying games, cloud sync, frien
 | **Any border in normal mode** | none, also not for keyboard focus |
 | A thin line drawing itself around the cover ("super generic") | a futuristic light border, full screen only, section 5 |
 | Slices **zooming** into the page | it only widens left and right, section 7 |
+| **The list scrolling by itself** when a game opens, closes or changes (2026-12-29) | the list stays where the mouse left it, section 9d, Camera |
 | Search refreshing the list | games glide to their new place, section 8 |
 | Web-based interface | pure Rust |
 
@@ -65,7 +66,7 @@ One theme is chosen for normal mode and one for full screen, both in Settings.
 
 Shared by all themes:
 - **Selecting** a game (hover, arrows, controller) changes the accent color and the background picture, which cross-fades in 600 ms.
-- **Accent color:** the most colorful pixel of the cover, shrunk to 24x36, gives the hue. On dark: HSL(hue, 72%, 74%) with near-black text. On light (Names list): HSL(hue, 62%, 30%) with white text.
+- **Accent color:** the most colorful pixel of the cover, shrunk to 24x36, gives the hue. On dark: HSL(hue, 72%, 74%) with near-black text. On light (a theme that sets `Look.light`; none of ours since Names is dark): HSL(hue, 62%, 30%) with white text.
 - **An open game shows:** logo, Play, hours played and last played, then Favorite, Trailer, Edit, Hide, About. There is no download-music button on the game page (owner). Below: short description, Made by / Released / Type, then the full Steam description with pictures and videos. Description videos play only while visible.
 - **Trailer:** the picture shows first. After **1 second** the trailer fades in over 900 ms, **silent**, looping. Prefer gameplay trailers over ones full of review quotes (proposed).
 - **Sound button** (owner): a **round button with a speaker icon** (48 px, dark, white icon) in the **bottom left corner of the trailer**; the logo sits above it. One press turns the sound on or off, and the choice stays for the next games. Trailers start silent. Hidden when the game has no trailer. In Names it is visible once the names have slid away, and resting on it does not bring them back. On hover or focus the circle **stretches to the right into a volume slider** (48 to 196 px, 300 ms, ease); clicking the icon still mutes. Dragging to zero mutes, and unmuting returns to the last volume. With a controller: right from the button enters the slider, left and right change it by 10.
@@ -77,10 +78,10 @@ Shared by all themes:
 | | Glow | Slices | Names |
 |---|---|---|---|
 | Font (open license, in `mockups/fonts`) | Onest | Archivo, names condensed to 75% width | Schibsted Grotesk |
-| Background | #0D0F12 | #050505 | #DDE3E7 (light) |
-| Text | #EEF0F3 | #EEF0F3 | #12181D |
-| Quiet text | #A3AAB4 | #A3AAB4 | #4C5963 |
-| Panels | #171A1F | #121212 | #F0F3F5 |
+| Background | #0D0F12 | #050505 | #10161A (dark since 2026-12-29, owner; the mockup and its pictures still show the light one) |
+| Text | #EEF0F3 | #EEF0F3 | #F2F5F7 |
+| Quiet text | #A3AAB4 | #A3AAB4 | #9BA7B1 |
+| Panels | #171A1F | #121212 | #1A2126 |
 | Button corners | 10 px | 3 px | 20 px |
 | Pop-up corners | 22 px | 4 px | 30 px |
 
@@ -154,8 +155,8 @@ Full width, up to 88% of the height, rises from below the screen in 600 ms (ease
 ## 6. Names
 ![Names](shots/07-names.jpg)
 - Big names on the left, each with the **game's icon** beside it. Name size: 3.3% of the window width, 28 to 50 px (full screen 4.4%, 40 to 76 px), bold, tight letter spacing.
-- The selected name is dark, moves 16 px right (spring, 350 ms) and shows its hours below. The others are gray with icons at 60%.
-- The game page **fills the whole window behind the names**. The list sits on a light panel that fades out to the right.
+- The selected name is white, moves 16 px right (spring, 350 ms) and shows its hours below. The others are gray with icons at 60%.
+- The game page **fills the whole window behind the names**. The list sits on a dark panel that fades out to the right.
 - **Hovering a name changes the page behind it. No click.** The picture cross-fades in 600 ms, and the trailer starts 1 second later.
 
 **Names hide and return**
@@ -211,7 +212,7 @@ Closing plays the same thing backwards in 560 ms, ending on the same slice.
   - games that come back fade in from 86% in 380 ms, after 90 ms
 - Typing fast must work: each new movement starts from where things are at that moment.
 - Sorting, Favorites, Hidden, and adding games move the same way. New games rise 60 px into place in 700 ms (spring).
-- Sort: last played (default), name, playtime.
+- Sort: last played (default), name, playtime. Last played: every game that was played comes before those that never were; among those, the newest added first (2026-12-29; before, a game added today came before one played last month).
 
 ## 9. Pop-ups and launch
 | Add games | Settings |
@@ -247,6 +248,7 @@ One pop-up like today's, with sections down the left side. Every change shows at
 | Library | game folders (add, remove, rescan); ignored folders and exes; check for new games at start (on); hidden games; default sort; custom collections shown as filters; Playnite playtime copy |
 | Art | SteamGridDB key; preferred source per picture kind; refetch missing art; refetch all; storage used and clear cache |
 | Controls | change keys and controller buttons; button icons: automatic, Xbox, PlayStation; repeat delay (380 ms) and speed (90 ms); vibration (off) |
+| Backup | see section 10, Backups |
 | App | start with Windows (off); start in full screen (off); open in full screen when a controller is pressed (off); tray icon (off); what happens while a game runs (close, owner) ; data folder; back up and restore the library; check for updates; about, "Made with Slint", licenses |
 | Themes | list of installed themes with preview; add from a zip or folder; open themes folder; reload |
 
@@ -321,6 +323,8 @@ ease = cubic-bezier(.2,.9,.25,1). spring and widen are defined in section 3. "Fa
 
 **Camera (all scrolling caused by keys or controller).** Critically damped spring: `v += (W*W*(target - pos) - 2*W*v)*dt; pos += v*dt` with W = 11, sub-steps of at most 8 ms. Position and speed **carry over** when the target changes. Margin m = max(0, min(35% of the view, (view - item)/2)); the target moves only when the item is closer than m to an edge; clamp to the ends and zero the speed there. The mouse wheel or a click cancels it. Moving the mouse alone never moves the camera.
 
+**With the mouse the list never moves by itself** (owner, 2026-12-29). The middle part of the screen is only for keys and controller. When something changes, the list moves only if the selected game went out of sight, and then no further than needed. When the side panel or the window's width changes the number of columns, the list goes exactly along with the selected cover, so that stays where it is on the screen and closing brings everything back to where it was (`Camera::go_along`).
+
 ## 10. How it works inside
 
 ### Finding games
@@ -329,7 +333,7 @@ ease = cubic-bezier(.2,.9,.25,1). spring and widen are defined in section 3. "Fa
 3. Score the rest: name close to the folder name, near the top of the folder, known engine layout. **Never use "the biggest exe"**: in Deltarune and Stardew Valley that is an installer.
 4. Unreal games have a small exe at the top and a big "-Shipping" exe deeper. Use the small one.
 5. One clear winner: Ready. Close scores, two copies, or two games in one folder: Not sure, and ask.
-6. Name: use a Steam id file in the folder if there is one, otherwise clean the folder name (drop versions, "AnkerGames", "Incl.ALL.DLC", dots, "(2)").
+6. Name: use a Steam id file in the folder if there is one, otherwise clean the folder name (drop versions, "AnkerGames", "Incl.ALL.DLC", dots, "(2)", and names of groups at the end such as "Kryoto"). If Steam has no game of that name, try again without the last words; only an equal name counts.
 7. Match on Steam only when the cleaned names are equal; the exact spelling wins ("OneShot" before "One Shot"). Several matches: ask. An id found in the folder that Steam does not know is made up: match by name instead (Fae Farm). "OneShot" returned *OneShot: The Pancake Episode* first; the right one is id 420530.
 8. Check folders again at each start and offer new games.
 
@@ -359,7 +363,7 @@ ease = cubic-bezier(.2,.9,.25,1). spring and widen are defined in section 3. "Fa
 
 - **Compare real pixels and pick the best for the job.** The owner warned that SteamGridDB (they have an account) is often poor for full screen backgrounds, so it never wins there just by being present.
 - Steam screenshots are also offered as backgrounds.
-- Never enlarge a picture and call it sharp. When a game opens big, use the background, not the cover.
+- Never enlarge a picture and call it sharp. Only Real-ESRGAN may make one larger, see below. When a game opens big, use the background, not the cover.
 - Keep originals on disk. Load smaller copies sized for the screen.
 - No picture anywhere: use the exe icon on the accent color, and let the owner drop in their own.
 
@@ -373,12 +377,31 @@ Addresses that worked on 2026-12-28, none needs a key:
 
 IGDB was left out: it needs a secret that cannot safely ship inside a shared app.
 
+**Blurry pictures** (owner, 2026-12-29): Real-ESRGAN, model `realesrgan-x4plus`, on the player's graphics card, about 2.4 s for a picture. Chosen after comparing: the anime model made faces look like plastic. "Make it sharper" and "Undo sharper" in Edit for one picture; Settings > Pictures does all covers under 900 px high and backgrounds under 80% of the screen's height, by itself if turned on (off). The original is kept as `before-*`.
+
 ### Playing
 1. Launch animation, start the game.
 2. The interface **exits completely**. A tiny watcher without a window stays (proposed).
 3. The watcher counts time while any program from the game's folder is running. This covers games that start a second exe, and Steam games.
 4. When the game ends, the launcher opens again on that game's page.
 5. If nothing starts within 60 seconds, come back and say so.
+
+**Play stats** (owner, 2026-12-29): on the game page above the description: played in total, last played, times played, usually, longest, and bars for the last 12 weeks, or 12 months for what goes back further. Pointing at a bar says how much. Every session is kept in the library. Older ones come from Playnite's add-on GameActivity, read only; sessions that begin within two minutes of each other count once.
+
+### Downloads and other work
+A card at the top right for each thing that is downloaded or worked on (owner, 2026-12-29): what, how much of how much, a bar. It belongs to no menu, so it stays when one closes. At most three, the rest is counted. Nothing under 400 ms shows. (`src/progress.rs`)
+
+### Backups
+Owner, 2026-12-29: saves and library, on this PC and in the player's own Google Drive. (`src/backup.rs`)
+- **Ludusavi** finds the saves (26 of the owner's 38 games, 477 MB, 17 s); the last 5 of each game stay. **rclone** copies to Google Drive.
+- After every game and when the launcher closes, once turned on (off). The library as one zip a day, the last ten stay.
+- Edit > Game puts one backup back. What it replaces is first kept in `before-restore`; if that fails nothing is replaced.
+- Google asks on its own page. The launcher only sees files it made itself. The answer is kept by Windows, never in our files. rclone's shared Google ID gets slow from April 2027 on, by its own notes; then the player can enter their own.
+- Removing the launcher together with the library forgets the Google sign-in, but leaves the folder `backups`.
+- **Nothing in Google Drive is ever deleted by the launcher**: an empty new PC must not empty the only copy.
+
+### Tools of others
+yt-dlp, Ludusavi, rclone and Real-ESRGAN are downloaded from their own pages, after a click that says so. The last three always in one tested version, checked by SHA-256. (`src/tools.rs`)
 
 ### Music
 From YouTube (owner), using the separate tool yt-dlp, which the launcher offers to download the first time (never silently). Search with `ytsearchN:`, save audio only, keep one track per game, loop it softly, fade out when a game starts. This breaks YouTube's rules and can stop working, so it stays optional.
@@ -459,6 +482,6 @@ Each step ends with something the owner can open and try, committed in git. Comp
 ## 13. Still open
 1. **Which full screen border is the default:** Light until the owner picks. All three are a setting.
 2. The proposed settings and app behavior in 9b and 9c: build, show, let the owner change them.
-3. Ideas not asked for yet, ask before building: Xbox and Riot auto-detection, cloud backup, achievements.
+3. Ideas not asked for yet, ask before building: Xbox and Riot auto-detection, achievements.
 
 Not tested in the mockup: a real controller. Fake in the mockup: playtimes, scanning, downloads, the Playnite copy, game music playing, dropping files, search in full screen. The yellow buttons are mockup only. Known small flaw to fix in the app: in full screen Slices the button hints can cover the hours label.

@@ -23,7 +23,7 @@ impl App {
             }
         }
         v.push(text("Hours played", "", &format!("{:.1}", g.seconds as f64 / 3600.).trim_end_matches(".0").to_string(), |a, t| match (hours(&t), a.game()) {
-            (Some(s), Some((i, g))) => { g.seconds = s; a.words(i); a.relist() }
+            (Some(s), Some((i, g))) => { g.seconds = s; a.words(i); a.relist(); a.dress_stats() }
             (None, _) => a.say("Hours are a number, like 31 or 2.5"), _ => {}
         }));
         let (all, mine) = (self.lib.collections(), g.collections.clone());
@@ -33,6 +33,7 @@ impl App {
         v.push(text("New collection", "Collections can be chosen in the bar", "", |a, t| if !t.trim().is_empty() { a.collect_into(t.trim()) }));
         v.push(switch("Trailer", "", !g.no_trailer, |a, on| { if let Some((_, g)) = a.game() { g.no_trailer = !on } a.page_game() }));
         v.push(switch("Music", "", !g.no_music, |a, on| if let Some((_, g)) = a.game() { g.no_music = !on }));
+        v.extend(self.save_lines());
         if !g.dir.as_os_str().is_empty() { v.push(button("Its folder", &show(&g.dir), "Open", |a| if let Some((_, g)) = a.game() { shell::open(&g.dir) })) }
         v.push(button("Take it out of the library", "Deletes its hours, pictures and music here. The game itself stays on your PC.", "Remove", App::remove_game).risky(0));
         v
