@@ -14,6 +14,9 @@ pub struct Game {
     pub exe: Option<PathBuf>,
     pub steam: Option<u32>,
     pub args: String,
+    /// Empty: the folder of the exe.
+    pub start_in: Option<PathBuf>,
+    pub admin: bool,
     pub seconds: u64,
     /// Seconds since 1970, 0 for never.
     pub played: i64,

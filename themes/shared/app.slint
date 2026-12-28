@@ -97,6 +97,10 @@ export global App {
     in property <bool> video-on;
     in property <bool> muted: true;
 
+    // Play was pressed: 0 no, 1 the picture comes, 2 it goes. See `Launch`
+    in property <int> launch;
+    in property <image> launch-picture;
+
     // the bar
     in property <int> sort;              // 0 last played, 1 name, 2 playtime
     in property <int> show;              // 0 all, 1 favorites, 2 hidden

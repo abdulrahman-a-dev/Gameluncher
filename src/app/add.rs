@@ -76,7 +76,8 @@ impl App {
             "trailer" => self.trailer_on_off(),
             "about" => self.to_about(),
             "list" => self.peek(true),
-            "play" => self.say("Starting games comes with the next step"),
+            "play" => self.play(),
+            "playnite" => self.copy_playnite(),
             "search" => { self.typing_search(true); let q = self.query.clone(); self.set_typed(q); self.keyboard(true) }
             _ => {}
         }

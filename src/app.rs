@@ -8,6 +8,7 @@ use slint::winit_030::WinitWindowAccessor;
 mod add;
 mod edit;
 mod input;
+mod launch;
 mod page;
 mod proof;
 mod settings;
@@ -55,7 +56,7 @@ struct App {
     slice_at: f64, slice_time: f32, slice_curve: [f32; 4], slide_at: f64, slide_new: bool, list_wide: f32, glide_until: f64,
     backs: HashMap<(usize, Cut), wgpu::Texture>, back_order: Vec<(usize, Cut)>, back_shown: Option<(usize, Cut)>, back_b: bool, asked: Vec<(usize, Cut)>, screen: (u32, u32),
     soft: Option<wgpu::Texture>, open: bool, opened_at: f64, trailer: u8, muted: bool,
-    page: Camera, page_moves: bool, page_b: bool, page_shown: Option<(usize, Cut)>, about_at: f64, about_id: Option<u32>, about_rows: Rc<VecModel<Value>>, about_left: std::collections::VecDeque<Value>, player_asked: bool, closed_at: f64,
+    page: Camera, page_moves: bool, page_b: bool, page_shown: Option<(usize, Cut)>, about_at: f64, about_id: Option<u32>, about_rows: Rc<VecModel<Value>>, about_left: std::collections::VecDeque<Value>, player_asked: bool, closed_at: f64, launching: bool,
     // where the focus is: a spot, or "" for the games (or for the page while `in_page`)
     focus: String, in_page: bool, by_keys: bool, level: bool, before: Vec<String>, want: u8, ask: u32, push: u32, reveal: u32, done: u32,
     keys_on: bool, keys_search: bool, typed: String, pad: bool, sony: bool, awake: bool,
@@ -206,6 +207,7 @@ impl App {
                     if Some(old) == self.back_shown || Some(old) == self.page_shown || old == key { n += 1 } else { self.back_order.remove(n); self.backs.remove(&old); }
                 }
                 if key == (self.sel, self.cut()) { self.back() }
+                if self.launching && key == (self.sel, Cut::Full) { self.launch_picture() }
                 if self.open && self.page_cut() == Some(cut) && i == self.sel { self.page_picture(true) }
             }
         }
@@ -596,7 +598,7 @@ pub fn run(settings: Option<Settings>) -> R<()> {
         s, keep, driven: arg("--drive"), g: g.clone(), inst, looks, theme: "glow".into(), full: false, lib, games: vec![], show: Show::All, add: Default::default(), edit: Default::default(), fetching: Default::default(), popup: "", popup_on: false, said: 0, fresh_until: 0., rows: Default::default(), slices: Default::default(), sel, query: String::new(), count: 0,
         held: Held::default(), last_pick: -9., fast_until: 0., fast: false, camera: Camera::default(), following: false, wheel: false, mouse: (0., 0.), mouse_moved: false,
         picked_at: 0., quick: false, rims, lit: [-1; 3], lit_now: 0, slice_at: 0., slice_time: 0.55, slice_curve: EASE, slide_at: -9., slide_new: false, list_wide: 0., glide_until: 0., screen,
-        page: Camera::default(), page_moves: false, page_b: false, page_shown: None, about_at: 0., about_id: None, about_rows: Default::default(), about_left: Default::default(), player_asked: false, closed_at: 0.,
+        page: Camera::default(), page_moves: false, page_b: false, page_shown: None, about_at: 0., about_id: None, about_rows: Default::default(), about_left: Default::default(), player_asked: false, closed_at: 0., launching: false,
         focus: String::new(), in_page: false, by_keys: false, level: false, before: vec![], want: 0, ask: 0, push: 0, reveal: 0, done: 0, keys_on: false, keys_search: false, typed: String::new(), pad: false, sony: false, awake: true, peek: false, trail: vec![], aiming: false, wait_hover: None,
         backs: HashMap::new(), back_order: vec![], back_shown: None, back_b: false, asked: vec![], soft: None, open: false, opened_at: 0., trailer: 0, muted,
         player: None, pictures: vec![], trailers, work, net, start, last: 0., unglide: 0,
@@ -613,6 +615,7 @@ pub fn run(settings: Option<Settings>) -> R<()> {
     a.following = true;
     // the first look: the theme chosen for this mode
     if full || a.s.theme_normal != "glow" { a.mode(full) }
+    a.played();
     data::log(&format!("graphics card {gpu:.2} s, themes {:.2} s, ready to show after {:.2} s", themes, start.elapsed().as_secs_f64()));
     a.inst.window().set_rendering_notifier(|s, _| match s {
         slint::RenderingState::BeforeRendering => { input::go_on(); app(|a| { a.tick_script(); if let Some(s) = &mut a.script { s.begin() } a.frame() }); }
@@ -647,6 +650,7 @@ pub fn come_forward() {
     let _ = slint::invoke_from_event_loop(|| { app(|a| {
         a.inst.window().set_minimized(false);
         a.inst.window().with_winit_window(|w| w.focus_window());
+        a.played();
     }); });
 }
 

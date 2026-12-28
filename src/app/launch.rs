@@ -1,0 +1,99 @@
+//! Play: the launch animation, and what comes back when the game has ended.
+use super::*;
+use crate::{play, playnite, scan::norm};
+
+impl App {
+    pub fn play(&mut self) {
+        let Some(g) = self.lib.games.get(self.sel) else { return };
+        if self.launching { return }
+        if self.keep && g.missing() {
+            self.say(&format!("{} is not where it was. Show me the file that starts it.", g.name));
+            return self.choose_path(false, |a, p| a.moved(p));
+        }
+        if self.keep && play::sessions().1.contains(&g.id) { return self.say(&format!("{} is already running", g.name)) }
+        let (id, keep) = (g.id, self.keep);
+        self.launching = true;
+        self.held.clear();
+        if let Some(p) = &self.player { p.send(Cmd::Pause) }
+        self.trailer = 9;
+        self.launch_picture();
+        self.set("launch", num(1.));
+        // the game starts when the movement has settled, and the launcher goes when both have faded
+        after(1200, move |a| if keep {
+            a.save();
+            if let Err(e) = play::send_watcher(id) { data::log(&format!("no watcher: {e}")); a.launched(false); a.say("Windows did not let me start it") }
+        });
+        after(2200, |a| if a.launching { a.set("launch", num(2.)) });
+        after(3000, |a| if a.launching { a.launched(true) });
+    }
+    /// The sharpest picture there is; the full one may still be on its way.
+    pub fn launch_picture(&mut self) {
+        let full = (self.sel, Cut::Full);
+        if !self.backs.contains_key(&full) { self.fetch_back(full) }
+        let t = [Cut::Full, Cut::Wide, Cut::Panel, Cut::Soft].iter().find_map(|c| self.backs.get(&(self.sel, *c)));
+        self.set("launch-picture", t.map_or(Value::Image(Default::default()), img));
+    }
+    fn launched(&mut self, on: bool) {
+        self.launching = false;
+        if on && self.keep && self.s.while_playing == 0 { let _ = slint::quit_event_loop(); return }
+        self.set("launch", num(0.));
+        if on && self.keep && self.s.while_playing == 1 { self.inst.window().set_minimized(true) }
+    }
+    /// The player showed where the game is now.
+    fn moved(&mut self, p: PathBuf) {
+        let i = self.sel;
+        let Some(g) = self.lib.games.get_mut(i) else { return };
+        g.dir = p.parent().unwrap_or(&p).into();
+        g.exe = Some(p);
+        self.words(i);
+        self.save();
+    }
+    /// Adds the time played since last asked. A game that ended just now is shown.
+    pub fn played(&mut self) {
+        if !self.keep { return }
+        let (over, _) = play::sessions();
+        let mut back = None;
+        for (file, s) in &over {
+            if let Some(i) = self.at(s.game) {
+                let g = &mut self.lib.games[i];
+                if s.seconds > 0 { g.seconds += s.seconds; g.played = s.began + s.seconds as i64 }
+                self.words(i);
+                if data::now() - s.began - (s.seconds as i64) < 180 { back = Some((i, s.problem.clone())) }
+            }
+            play::forget(file);
+        }
+        if over.is_empty() { return }
+        self.relist();
+        self.save();
+        if let Some((i, problem)) = back {
+            self.select(i);
+            self.following = true;
+            if self.opens() != Opens::Always { self.open_game(true) }
+            if !problem.is_empty() { let n = self.lib.games[i].name.clone(); self.say(&format!("{n} did not start: {problem}")) }
+        }
+    }
+    /// The words of game `i` that depend on the time.
+    pub fn words(&self, i: usize) {
+        let (x, now) = (&self.lib.games[i], data::now());
+        let when = if x.played == 0 { "Not played yet".into() } else { library::when(data::day(now) - data::day(x.played)) };
+        self.row(i, |s| for (k, v) in [("name", x.name.clone()), ("line", x.line(now, data::day)), ("hours", if x.seconds == 0 { "New".into() } else { format!("{} played", library::hours(x.seconds)) }), ("when", when)] { s.set_field(k.into(), Value::String(v.into())) });
+    }
+    /// Takes over hours and last played from Playnite, never making either less.
+    pub fn copy_playnite(&mut self) {
+        let old = match playnite::games() { Ok(o) => o, Err(e) => return self.say(&format!("Hours from Playnite: {e}")) };
+        let mut n = 0;
+        for i in 0..self.lib.games.len() {
+            let g = &mut self.lib.games[i];
+            // the same game can be there twice, from two sources
+            let (seconds, played) = old.iter().filter(|o| o.steam.is_some() && o.steam == g.steam || norm(&o.name) == norm(&g.name)).fold((0, 0), |a, o| (a.0.max(o.seconds), a.1.max(o.played)));
+            if seconds > g.seconds || played > g.played { n += 1; g.seconds = g.seconds.max(seconds); g.played = g.played.max(played); self.words(i) }
+        }
+        self.relist();
+        self.save();
+        self.say(&match n { 0 => "Nothing new in Playnite".into(), 1 => "Copied the hours of 1 game".into(), _ => format!("Copied the hours of {n} games") });
+    }
+}
+/// Later, on the window's own thread.
+pub fn after(ms: u64, f: impl FnOnce(&mut App) + 'static) {
+    slint::Timer::single_shot(std::time::Duration::from_millis(ms), move || { app(|a| { f(a); a.inst.window().request_redraw() }); });
+}

@@ -7,18 +7,15 @@ mod gfx;
 mod library;
 mod motion;
 mod net;
+mod play;
+mod playnite;
 mod programs;
 mod scan;
 mod video;
 
 fn main() {
     let arg = |s: &str| std::env::args().any(|a| a == s);
-    if arg("--watch") {
-        // stand-in for the watcher that stays while a game runs: no window, no graphics
-        std::thread::sleep(std::time::Duration::from_secs(8));
-        println!("{:.1} MB", app::memory());
-        return;
-    }
+    if let Some(id) = std::env::args().skip_while(|a| a != "--watch").nth(1).and_then(|i| i.parse().ok()) { return play::watch(id, !arg("--alone")) }
     let sample = arg("--proof") || arg("--sample"); // made-up games, nothing is saved
     if !sample && !data::only_copy(app::come_forward) { return }
     data::start_log();

@@ -1,6 +1,6 @@
 import "fonts/onest.ttf";
 import { App, Move, Game, Place, Backdrop, Keys } from "@launcher/app.slint";
-import { Look, Bar, Notice, Popups, Empty, Nothing, Hints, Typing, Star } from "@launcher/parts.slint";
+import { Look, Bar, Notice, Popups, Launch, Empty, Nothing, Hints, Typing, Star } from "@launcher/parts.slint";
 import { GamePage } from "@launcher/page.slint";
 export { App }
 
@@ -184,5 +184,6 @@ export component Theme inherits Window {
     Notice { x: (parent.width - self.width) / 2; y: parent.height - (App.full ? 110px : 140px); }
     Popups { width: 100%; height: 100%; }
     if App.full: Typing { x: (root.width - self.width) / 2; y: 40px; }
+    Launch {}
     Keys {}
 }

@@ -30,10 +30,12 @@ pub struct Settings {
     pub edge: u8,
     /// a sheet of light crosses the selected cover
     pub shine: bool,
+    /// What the launcher does while a game runs: 0 close, 1 minimize, 2 stay
+    pub while_playing: u8,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new(), sort: Default::default(), edge: 0, shine: false }
+        Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new(), sort: Default::default(), edge: 0, shine: false, while_playing: 0 }
     }
 }
 /// Where the window was, in physical pixels, when it was neither maximized nor full screen.

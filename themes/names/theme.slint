@@ -1,6 +1,6 @@
 import "fonts/schibsted-grotesk.ttf";
 import { App, Move, Game, Backdrop, Keys } from "@launcher/app.slint";
-import { Look, Bar, Notice, Popups, Empty, Nothing, Hints, Typing, Star } from "@launcher/parts.slint";
+import { Look, Bar, Notice, Popups, Launch, Empty, Nothing, Hints, Typing, Star } from "@launcher/parts.slint";
 import { GamePage } from "@launcher/page.slint";
 export { App }
 
@@ -134,6 +134,7 @@ export component Theme inherits Window {
     Notice { x: (parent.width - self.width) / 2; y: parent.height - (App.full ? 110px : 170px); }
     Popups { width: 100%; height: 100%; }
     if App.full: Typing { x: root.width - self.width - 48px; y: (root.height - self.height) / 2 - 60px; }
+    Launch {}
     Keys {}
     init => {
         Look.back = #dde3e7; Look.ink = #12181d; Look.quiet = #4c5963; Look.card = #f0f3f5; Look.line = #12181d22; Look.fill = #12181d10; Look.fill-over = #12181d1f;
