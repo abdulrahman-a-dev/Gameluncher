@@ -32,10 +32,17 @@ pub struct Settings {
     pub shine: bool,
     /// What the launcher does while a game runs: 0 close, 1 minimize, 2 stay
     pub while_playing: u8,
+    pub trailers: bool,
+    /// Seconds on a game before its trailer starts.
+    pub trailer_delay: f64,
+    /// Save each trailer that was watched, instead of streaming it again.
+    pub keep_trailers: bool,
+    pub music: bool,
+    pub music_volume: f64,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new(), sort: Default::default(), edge: 0, shine: false, while_playing: 0 }
+        Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new(), sort: Default::default(), edge: 0, shine: false, while_playing: 0, trailers: true, trailer_delay: 1., keep_trailers: false, music: true, music_volume: 0.3 }
     }
 }
 /// Where the window was, in physical pixels, when it was neither maximized nor full screen.

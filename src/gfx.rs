@@ -136,6 +136,27 @@ pub fn open(path: &Path) -> Option<RgbaImage> {
     image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok().map(|i| i.into_rgba8())
 }
 
+/// Steam's descriptions use AVIF, which Windows can read when `image` cannot.
+pub fn decode(bytes: &[u8]) -> Option<RgbaImage> {
+    use windows::Win32::{Graphics::Imaging::*, System::Com::*};
+    if let Ok(p) = image::load_from_memory(bytes) { return Some(p.into_rgba8()) }
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let s = f.CreateStream().ok()?;
+        s.InitializeFromMemory(bytes).ok()?;
+        let frame = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?.GetFrame(0).ok()?;
+        let c = f.CreateFormatConverter().ok()?;
+        c.Initialize(&frame, &GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, None, 0., WICBitmapPaletteTypeCustom).ok()?;
+        let (mut w, mut h) = (0, 0);
+        c.GetSize(&mut w, &mut h).ok()?;
+        if w == 0 || h == 0 || w > 8192 || h > 8192 { return None }
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        c.CopyPixels(std::ptr::null(), w * 4, &mut px).ok()?;
+        RgbaImage::from_raw(w, h, px)
+    }
+}
+
 /// Stands in for a cover that does not exist: a quiet color that belongs to the name.
 pub fn plain(name: &str) -> RgbaImage {
     let h = name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 360;

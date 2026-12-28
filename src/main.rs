@@ -6,11 +6,13 @@ mod data;
 mod gfx;
 mod library;
 mod motion;
+mod music;
 mod net;
 mod play;
 mod playnite;
 mod programs;
 mod scan;
+mod trailer;
 mod video;
 
 fn main() {

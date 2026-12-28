@@ -22,6 +22,7 @@ impl Files {
         if let Some(id) = self.sample { return Some(self.dir.join(match k { Kind::Back => format!("{id}_h.jpg"), Kind::Cover => format!("{id}_c.jpg"), Kind::Logo => format!("{id}_l.png"), Kind::Icon => format!("{id}_i.png") })) }
         ["jpg", "png", "webp"].iter().map(|e| self.dir.join(format!("{}.{e}", k.name()))).find(|p| p.exists())
     }
+    pub fn dir(&self) -> &Path { &self.dir }
     /// Pictures made from the originals, kept so they are made once.
     pub fn made(&self, name: &str) -> PathBuf {
         match self.sample { Some(id) => data::dir().join(format!("cache/{id}_{name}")), None => self.dir.join(format!("made/{name}")) }

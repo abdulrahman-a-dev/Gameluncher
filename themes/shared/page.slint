@@ -147,9 +147,12 @@ export component GamePage inherits Rectangle {
                     Text { text: d.v == "" ? "Unknown" : d.v; color: ink; font-weight: 600; line-height-factor: 1.4 / Look.natural; font-size: text; wrap: word-wrap; }
                 }
             }
-            for b in App.about: VerticalLayout {
+            for b[i] in App.about: VerticalLayout {
                 // a long description costs time on every picture unless the part outside the window is invisible
-                visible: about-y + self.y < App.page-scroll + root.height && about-y + self.y + self.height > App.page-scroll;
+                property <bool> seen: about-y + self.y < App.page-scroll + root.height && about-y + self.y + self.height > App.page-scroll;
+                visible: seen;
+                changed seen => { App.seen(i, seen); }
+                init => { if seen { App.seen(i, true); } }
                 padding-top: b.gap;
                 padding-left: b.kind == "l" ? 20px : 0px;
                 if b.kind == "h" || b.kind == "p" || b.kind == "l": Text {
@@ -161,6 +164,7 @@ export component GamePage inherits Rectangle {
                 if b.kind == "i" || b.kind == "v": Rectangle {
                     height: b.wide > 0px ? self.width * (b.high / b.wide) : 200px; border-radius: 10px; clip: true; background: #ffffff14;
                     Image { width: 100%; height: 100%; source: b.picture; image-fit: cover; }
+                    if App.clip-at == i: Image { width: 100%; height: 100%; source: App.video; image-fit: fill; }
                 }
             }
         }

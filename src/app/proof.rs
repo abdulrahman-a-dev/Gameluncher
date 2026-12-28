@@ -164,7 +164,7 @@ pub fn drive() {
                 "click" => { mouse(); send(E::PointerPressed { position: at, button: PointerEventButton::Left }); send(E::PointerReleased { position: at, button: PointerEventButton::Left }) }
                 "wheel" => send(E::PointerScrolled { position: at, delta_x: 0., delta_y: n(3) }),
                 "look" => { app(|a| a.look(&w[1], w[2] == "full").unwrap()); }
-                "edge" => { app(|a| a.set_to(2, n(1) as usize)); }
+                "edge" => { app(|a| { a.edge(n(1) as u8); a.dress_settings() }); }
                 "size" => win.window().set_size(slint::LogicalSize::new(n(1), n(2))),
                 "shot" => match win.window().take_snapshot() { Ok(p) => { image::RgbaImage::from_raw(p.width(), p.height(), p.as_bytes().to_vec()).unwrap().save(&w[1]).unwrap() } Err(e) => println!("no picture: {e}") },
                 "state" => { app(|a| println!("theme {} full {} open {} peek {} game {} focus {:?} layer {} count {} camera {:.0} page {:.0}", a.theme, a.full, a.open, a.peek, a.lib.games[a.sel].name, a.focus, a.layer(), a.count, a.camera.pos, a.page.pos)); }

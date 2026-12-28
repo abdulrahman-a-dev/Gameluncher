@@ -42,10 +42,11 @@ pub fn keep(url: &str, dir: &Path) -> Result<(), String> {
     let quoted = |l: &str| l.split("URI=\"").nth(1).and_then(|u| u.split('"').next()).map(String::from);
     for list in [Some(lines[i + 1].to_string()), sound.and_then(|l| quoted(l))].into_iter().flatten() {
         let t = text(&list)?;
-        for l in t.lines() {
-            let piece = if l.starts_with("#EXT-X-MAP") { quoted(l) } else { (!l.starts_with('#') && !l.is_empty()).then(|| l.to_string()) };
-            if let Some(p) = piece { put(&p, &get(&p)?)? }
-        }
+        let pieces: Vec<String> = t.lines().filter_map(|l| if l.starts_with("#EXT-X-MAP") { quoted(l) } else { (!l.starts_with('#') && !l.is_empty()).then(|| l.to_string()) }).collect();
+        // several at once: one after the other takes a minute
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let some = || -> Result<(), String> { while let Some(p) = pieces.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) { put(p, &get(p)?)? } Ok(()) };
+        std::thread::scope(|s| (0..6).map(|_| s.spawn(some)).collect::<Vec<_>>().into_iter().try_for_each(|h| h.join().unwrap_or(Err("stopped".into()))))?;
         put(&list, t.as_bytes())?;
     }
     // written last: it says that everything else is there
@@ -110,7 +111,8 @@ mod tests {
         keep(&u, &d.join("7")).unwrap();
         assert!(kept(&d.join("7")));
         let a = address(d.clone(), 7).unwrap();
-        println!("{u}\n{a}\n{}", String::from_utf8(net::get(&a, "").unwrap()).unwrap());
+        let size: u64 = std::fs::read_dir(d.join("7/trailer")).unwrap().flatten().map(|e| e.metadata().unwrap().len()).sum();
+        println!("{} MB\n{u}\n{a}\n{}", size >> 20, String::from_utf8(net::get(&a, "").unwrap()).unwrap());
         std::fs::remove_dir_all(d).unwrap();
     }
 }

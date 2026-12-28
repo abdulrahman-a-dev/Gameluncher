@@ -16,6 +16,7 @@ impl App {
         self.held.clear();
         if let Some(p) = &self.player { p.send(Cmd::Pause) }
         self.trailer = 9;
+        self.tune();
         self.launch_picture();
         self.set("launch", num(1.));
         // the game starts when the movement has settled, and the launcher goes when both have faded
@@ -35,6 +36,7 @@ impl App {
     }
     fn launched(&mut self, on: bool) {
         self.launching = false;
+        self.tune();
         if on && self.keep && self.s.while_playing == 0 { let _ = slint::quit_event_loop(); return }
         self.set("launch", num(0.));
         if on && self.keep && self.s.while_playing == 1 { self.inst.window().set_minimized(true) }

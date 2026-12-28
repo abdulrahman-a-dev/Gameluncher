@@ -27,7 +27,11 @@ export struct Game {
 export struct Block { kind: string, text: string, picture: image, wide: length, high: length, gap: length }
 
 // one line in Settings
-export struct Setting { kind: string, label: string, note: string, options: [string], value: int }
+// kind: "choice" buttons, "step" less and more around `text`, "text" a field
+export struct Setting { kind: string, label: string, note: string, options: [string], value: int, text: string }
+
+// one song in the Music tab
+export struct Song { picture: image, title: string, line: string, listen: string, get: string }
 
 // one game that was found, in the Add games pop-up
 export struct Find {
@@ -91,6 +95,8 @@ export global App {
     in property <string> about-date;
     in property <string> about-type;
     in property <[Block]> about;
+    in property <int> clip-at: -1;       // the piece of the description whose video plays now, shown by `video`
+    callback seen(int, bool);            // a piece of the description came into view, or left it
     callback set-volume(float);
     callback page-wheel(length);
     in property <image> video;
@@ -124,7 +130,7 @@ export global App {
     // Edit
     in property <string> edit-title;
     in property <string> edit-note;
-    in property <int> edit-tab;          // 0 background, 1 cover, 2 logo
+    in property <int> edit-tab;          // 0 background, 1 cover, 2 logo, 3 music
     in property <[Pic]> pics;
     in property <string> steam-page;
     in property <bool> steam-open;       // looking for the right game on Steam
@@ -134,13 +140,23 @@ export global App {
     callback choose-pic(int);
     callback choose-steam(int);
     callback find-on-steam(string);
+    in property <[Song]> songs;
+    in property <string> song-words;
+    in property <string> song-now;       // the title of the chosen one, or ""
+    in property <string> song-note;
+    in property <string> song-button;    // what can be done about the note, or ""
+    callback find-songs(string);
+    callback listen(int);
+    callback choose-song(int);
 
     // Settings
     in property <[string]> settings-parts;
     in property <int> settings-part;
     in property <[Setting]> settings;
     callback settings-to(int);
+    in property <bool> settings-reset;   // this section can go back to its defaults
     callback set-to(int, int);           // line, option
+    callback set-text(int, string);
 
     // Keyboard and controller. Everything that can be pressed is a `Spot`; the launcher finds the nearest one in a direction
     in property <string> focus;          // the spot that has it, "" while it is on the games
@@ -208,6 +224,8 @@ export component CrossFade inherits Rectangle {
 export component Backdrop inherits CrossFade { a: App.back-a; b: App.back-b; b-on: App.back-b-on; time: App.fast ? 250ms : 600ms; }
 
 export component Keys inherits FocusScope {
+    // it lies over the whole window and would swallow the first click whenever another window had the keyboard
+    focus-on-click: false;
     init => { self.focus(); }
     // a text field may have taken the keyboard
     property <bool> free: !App.typing;

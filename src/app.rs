@@ -12,6 +12,7 @@ mod launch;
 mod page;
 mod proof;
 mod settings;
+mod songs;
 use {page::Cut, proof::Script};
 
 pub type R<T> = Result<T, Box<dyn std::error::Error>>;
@@ -61,7 +62,10 @@ struct App {
     focus: String, in_page: bool, by_keys: bool, level: bool, before: Vec<String>, want: u8, ask: u32, push: u32, reveal: u32, done: u32,
     keys_on: bool, keys_search: bool, typed: String, pad: bool, sony: bool, awake: bool,
     peek: bool, trail: Vec<(f32, f32, f64)>, aiming: bool, wait_hover: Option<(usize, f64)>,
-    player: Option<Player>, pictures: Vec<Image>, trailers: HashMap<u32, String>,
+    player: Option<Player>, pictures: Vec<Image>, /** by Steam id; None: it has none */ trailers: HashMap<u32, Option<String>>, trailers_asked: std::collections::HashSet<u32>,
+    tunes: songs::Tunes, part: usize, setting_rows: Rc<VecModel<Value>>,
+    /// The description: its videos by row, the rows in view, the one that plays, and pictures not fetched yet.
+    clips: Vec<Option<String>>, seen: std::collections::BTreeSet<usize>, clip: Option<usize>, about_pics: Vec<(usize, String)>,
     /// Work for other threads: `work` for pictures, `net` for downloads, so a slow download never holds up a picture.
     work: Jobs, net: Jobs,
     start: Instant, last: f64, unglide: u8,
@@ -311,7 +315,8 @@ impl App {
         self.dress();
         if !self.driven { self.inst.window().set_fullscreen(full) }
         self.camera = Camera::default();
-        (self.back_shown, self.page_shown) = (None, None);
+        // the new theme knows nothing of the description yet
+        (self.back_shown, self.page_shown, self.about_id) = (None, None, None);
         self.lit = [-1; 3];
         self.last_pick = 0.;
         self.select(self.sel);
@@ -319,7 +324,7 @@ impl App {
         if let Some(g) = self.games.get_mut(self.sel) { g.open = 1. }
         self.slide_new = false;
         self.slide_at = -9.;
-        if self.opens() == Opens::Always { self.about_id = None; self.open_game(true); self.peek = false; self.peek(true) }
+        if self.opens() == Opens::Always { self.open_game(true); self.peek = false; self.peek(true) }
         self.following = true;
         Ok(())
     }
@@ -363,6 +368,8 @@ impl App {
         self.dress_settings();
         self.dress_add();
         self.dress_edit();
+        self.dress_songs();
+        self.set("clip-at", num(-1.));
     }
 
     /// Everything that moves by the launcher's own clock, once per picture on screen.
@@ -477,6 +484,8 @@ fn send(id: u32, a: Art) { let _ = slint::invoke_from_event_loop(move || { app(|
 
 // a line tells its size while Slint builds it, when the launcher itself may be busy
 thread_local!(static MEASURED: RefCell<Vec<(usize, f32, f32)>> = const { RefCell::new(vec![]) });
+// and so does a piece of a description that comes into view, or leaves it
+thread_local!(static SEEN: RefCell<Vec<(usize, bool)>> = const { RefCell::new(vec![]) });
 
 fn make(def: &ComponentDefinition, old: Option<&ComponentInstance>) -> R<ComponentInstance> {
     let inst = match old { Some(o) => def.create_with_existing_window(o.window())?, None => def.create()? };
@@ -489,8 +498,13 @@ fn make(def: &ComponentDefinition, old: Option<&ComponentInstance>) -> R<Compone
     on("measured", Box::new(move |v| { MEASURED.with_borrow_mut(|m| m.push((int(v) as usize, int(&v[1..]), int(&v[2..])))); Value::Void }))?;
     on("set-volume", Box::new(move |v| { let x = int(v); app(|a| a.set_volume(x as f64)); Value::Void }))?;
     on("page-wheel", Box::new(move |v| { let d = int(v); app(|a| a.scroll_page(-d * 1.6)); Value::Void }))?;
-    on("set-to", Box::new(move |v| { let (l, k) = (int(v) as usize, int(&v[1..]) as usize); edit::later(move |a| a.set_to(l, k)); Value::Void }))?;
-    on("settings-to", Box::new(|_| Value::Void))?;
+    on("set-to", Box::new(move |v| { let (l, k) = (int(v) as usize, int(&v[1..]) as usize); edit::later(move |a| a.answered(l, settings::Got::Pick(k))); Value::Void }))?;
+    on("set-text", Box::new(move |v| { let l = int(v) as usize; if let Some(Value::String(t)) = v.get(1) { let t = t.to_string(); edit::later(move |a| a.answered(l, settings::Got::Text(t))) } Value::Void }))?;
+    on("settings-to", Box::new(move |v| { let n = int(v) as usize; app(|a| a.settings_to(n)); Value::Void }))?;
+    on("seen", Box::new(move |v| { let i = int(v) as usize; SEEN.with_borrow_mut(|s| s.push((i, matches!(v.get(1), Some(Value::Bool(true)))))); Value::Void }))?;
+    on("find-songs", Box::new(|v| { if let Some(Value::String(t)) = v.first() { app(|a| a.find_songs(t)); } Value::Void }))?;
+    on("listen", Box::new(move |v| { let n = int(v) as usize; app(|a| a.listen(n)); Value::Void }))?;
+    on("choose-song", Box::new(move |v| { let n = int(v) as usize; app(|a| a.choose_song(n)); Value::Void }))?;
     on("write", Box::new(|v| { if let Some(Value::String(t)) = v.first() { app(|a| a.write(t)); } Value::Void }))?;
     on("type-key", Box::new(|v| { if let Some(Value::String(t)) = v.first() { app(|a| a.type_key(t)); } Value::Void }))?;
     on("close", Box::new(|_| { app(|a| a.open_game(false)); Value::Void }))?;
@@ -590,7 +604,7 @@ pub fn run(settings: Option<Settings>) -> R<()> {
     let k = 1.12;
     let rims = std::array::from_fn(|_| gfx::texture(&g.device, (338. * k) as u32, (443. * k) as u32));
     let trailers = std::fs::read_to_string(dir.join("mockups/art/trailers.js")).unwrap_or_default().lines()
-        .filter_map(|l| { let mut p = l.split('"'); Some((p.nth(1)?.parse().ok()?, p.nth(1)?.to_string())) }).collect();
+        .filter_map(|l| { let mut p = l.split('"'); Some((p.nth(1)?.parse().ok()?, Some(p.nth(1)?.to_string()))) }).filter(|_| !keep).collect();
 
     let (muted, full) = (s.muted, s.full);
     let sel = lib.games.iter().position(|x| x.name == s.selected).unwrap_or(0);
@@ -601,7 +615,7 @@ pub fn run(settings: Option<Settings>) -> R<()> {
         page: Camera::default(), page_moves: false, page_b: false, page_shown: None, about_at: 0., about_id: None, about_rows: Default::default(), about_left: Default::default(), player_asked: false, closed_at: 0., launching: false,
         focus: String::new(), in_page: false, by_keys: false, level: false, before: vec![], want: 0, ask: 0, push: 0, reveal: 0, done: 0, keys_on: false, keys_search: false, typed: String::new(), pad: false, sony: false, awake: true, peek: false, trail: vec![], aiming: false, wait_hover: None,
         backs: HashMap::new(), back_order: vec![], back_shown: None, back_b: false, asked: vec![], soft: None, open: false, opened_at: 0., trailer: 0, muted,
-        player: None, pictures: vec![], trailers, work, net, start, last: 0., unglide: 0,
+        player: None, pictures: vec![], trailers, trailers_asked: Default::default(), tunes: Default::default(), part: 0, setting_rows: Default::default(), clips: vec![], seen: Default::default(), clip: None, about_pics: vec![], work, net, start, last: 0., unglide: 0,
         script: arg("--proof").then(Script::default), first_frame: None, pictures_ready: None, waiting: 0,
     };
     for i in 0..a.lib.games.len() { a.tile(i, false) }
@@ -628,7 +642,7 @@ pub fn run(settings: Option<Settings>) -> R<()> {
         match e {
             RedrawRequested => { app(|a| { let g = a.g.clone(); if let Some(s) = &mut a.script { s.asked(&g) } }); }
             CursorMoved { position: p, .. } => { app(|a| a.mouse_at(p.x, p.y)); }
-            Focused(on) => { app(|a| { a.awake = *on; if !on { a.held.clear() } }); }
+            Focused(on) => { app(|a| { a.awake = *on; if !on { a.held.clear() } a.asleep() }); }
             DroppedFile(p) => { let p = p.clone(); app(|a| a.dropped(p)); }
             _ => {}
         }

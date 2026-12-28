@@ -1,5 +1,5 @@
 // The bar, buttons and pop-ups. A theme sets its own colors and corners in `Look` and places these where it wants.
-import { App, Move, Find, Pic, Setting } from "app.slint";
+import { App, Move, Find, Pic, Setting, Song } from "app.slint";
 
 export global Look {
     in-out property <color> back: #0d0f12;
@@ -246,9 +246,11 @@ component AddFoot inherits VerticalLayout {
 export component Field inherits Rectangle {
     in property <string> text;
     in property <string> hint;
+    in property <string> name;
+    in property <bool> leaves;          // leaving the field is as good as Enter
     callback accepted(string);
     property <bool> typing: words.has-focus;
-    changed typing => { App.typing = typing; }
+    changed typing => { App.typing = typing; if leaves && !typing && words.text != text { root.accepted(words.text); } }
     property <string> typed: App.typed;
     changed typed => { if App.field == spot.id { words.text = typed; } }
     property <int> done: App.typed-done;
@@ -271,7 +273,7 @@ export component Field inherits Rectangle {
             return EventResult.reject;
         }
     }
-    spot := Spot { layer: 2; live: App.popup-on; pushed => { App.write(words.text); if !App.keys-on { words.focus(); } } }
+    spot := Spot { name: root.name; layer: 2; live: App.popup-on; pushed => { App.write(words.text); if !App.keys-on { words.focus(); } } }
     public function value() -> string { return words.text; }
 }
 
@@ -295,6 +297,43 @@ component PicCell inherits Rectangle {
     Spot { layer: 2; live: App.popup-on && !pic.gone; round: 10px; height: 158px; y: 0px; pushed => { root.clicked(); } }
 }
 
+component SongRow inherits Rectangle {
+    in property <Song> song;
+    in property <int> index;
+    height: 80px;
+    Rectangle { y: 0px; height: 1px; background: Look.line; }
+    HorizontalLayout {
+        padding-left: 4px; padding-right: 4px; padding-top: 8.5px; padding-bottom: 8.5px; spacing: 14px;
+        Rectangle { width: 112px; border-radius: 8px; clip: true; background: Look.fill; Image { width: 100%; height: 100%; source: song.picture; image-fit: cover; } }
+        VerticalLayout {
+            alignment: center; spacing: 3px; horizontal-stretch: 1;
+            Text { text: song.title; color: Look.ink; font-weight: 700; overflow: elide; }
+            Text { text: song.line; color: Look.quiet; font-size: App.full ? 17px : 13.5px; overflow: elide; }
+        }
+        VerticalLayout { alignment: center; PopBtn { name: "listen-" + index; text: song.listen; on: song.listen == "Stop"; clicked => { App.listen(index); } } }
+        VerticalLayout { alignment: center; PopBtn { name: "song-" + index; text: song.get; enabled: song.get == "Download"; clicked => { App.choose-song(index); } } }
+    }
+}
+component Songs inherits VerticalLayout {
+    HorizontalLayout {
+        spacing: 8px;
+        words := Field { name: "song-words"; text: App.song-words; hint: "Name of the game or song"; accepted(t) => { App.find-songs(t); } }
+        PopBtn { name: "song-search"; text: "Search"; main: true; clicked => { App.find-songs(words.value()); } }
+    }
+    HorizontalLayout {
+        padding-top: 12px; padding-bottom: 14px; spacing: 12px; alignment: start;
+        Text { text: App.song-now == "" ? "No music chosen for this game yet." : "Plays with this game: " + App.song-now; color: Look.quiet; vertical-alignment: center; overflow: elide; max-width: 700px; }
+        if App.song-now != "": PopBtn { name: "song-remove"; text: "Remove"; clicked => { App.action("forget-song", 0px, 0px); } }
+    }
+    if App.song-note != "": Rectangle { height: 1px; background: Look.line; }
+    if App.song-note != "": VerticalLayout {
+        padding-top: 18px; padding-bottom: 18px; spacing: 14px;
+        Text { text: App.song-note; color: Look.ink; wrap: word-wrap; }
+        if App.song-button != "": HorizontalLayout { alignment: start; PopBtn { name: "song-tool"; text: App.song-button; main: true; clicked => { App.action("get-tool", 0px, 0px); } } }
+    }
+    for song[i] in App.songs: SongRow { song: song; index: i; }
+}
+
 component EditGame inherits VerticalLayout {
     in property <length> room;
     property <int> cols: Math.max(1, Math.floor((room + 16px) / 266px));
@@ -304,10 +343,11 @@ component EditGame inherits VerticalLayout {
     Rectangle { height: 22px; }
     HorizontalLayout {
         alignment: start; spacing: 8px;
-        for name[i] in ["Background", "Cover", "Logo"]: PopBtn { text: name; on: App.edit-tab == i; clicked => { App.edit-tab-to(i); } }
+        for name[i] in ["Background", "Cover", "Logo", "Music"]: PopBtn { name: "tab-" + i; text: name; on: App.edit-tab == i; clicked => { App.edit-tab-to(i); } }
     }
-    Rectangle { height: 20px; }
-    Rectangle {
+    Rectangle { height: 18px; }
+    if App.edit-tab == 3: Songs {}
+    if App.edit-tab < 3: Rectangle {
         height: Math.ceil((App.pics.length + 1) / cols) * 224px;
         for pic[i] in App.pics: PicCell {
             x: Math.mod(i, cols) * (cell + 16px); y: Math.floor(i / cols) * 224px; width: cell; height: 208px;
@@ -344,9 +384,8 @@ component EditFoot inherits VerticalLayout {
     }
 }
 
+// the lines of one section in Settings
 component Options inherits VerticalLayout {
-    Text { text: "Settings"; font-size: App.full ? 32px : 26px; font-weight: 700; letter-spacing: -0.26px; color: Look.ink; }
-    Rectangle { height: 22px; }
     for line[i] in App.settings: VerticalLayout {
         Rectangle { height: 1px; background: Look.line; }
         HorizontalLayout {
@@ -356,8 +395,28 @@ component Options inherits VerticalLayout {
                 Text { text: line.label; color: Look.ink; font-weight: 700; }
                 if line.note != "": Text { text: line.note; color: Look.quiet; font-size: App.full ? 17px : 13.5px; wrap: word-wrap; }
             }
-            HorizontalLayout { spacing: 8px; for o[k] in line.options: PopBtn { text: o; on: line.value == k; clicked => { App.set-to(i, k); } } }
+            if line.kind == "choice": HorizontalLayout { spacing: 8px; for o[k] in line.options: PopBtn { name: "set-" + i + "-" + k; text: o; on: line.value == k; clicked => { App.set-to(i, k); } } }
+            if line.kind == "step": HorizontalLayout {
+                spacing: 4px; horizontal-stretch: 0;
+                PopBtn { name: "set-" + i + "-0"; text: "−"; clicked => { App.set-to(i, 0); } }
+                Text { width: App.full ? 84px : 66px; text: line.text; color: Look.ink; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                PopBtn { name: "set-" + i + "-1"; text: "+"; clicked => { App.set-to(i, 1); } }
+            }
+            if line.kind == "text": Field { name: "set-" + i; leaves: true; min-width: 340px; horizontal-stretch: 0; text: line.text; accepted(t) => { App.set-text(i, t); } }
         }
+    }
+}
+component Sections inherits VerticalLayout {
+    alignment: start; spacing: 6px;
+    Text { text: "Settings"; font-size: App.full ? 32px : 26px; font-weight: 700; letter-spacing: -0.26px; color: Look.ink; }
+    Rectangle { height: 12px; }
+    for name[i] in App.settings-parts: Rectangle {
+        height: App.full ? 50px : 38px; border-radius: Look.corner;
+        background: App.settings-part == i ? Look.fill-over : go.has-hover ? Look.fill : transparent;
+        animate background { duration: Move.f(150ms); }
+        Text { x: 12px; text: name; color: App.settings-part == i ? Look.ink : Look.quiet; font-size: App.full ? 19px : 15px; font-weight: App.settings-part == i ? 700 : 500; }
+        go := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.settings-to(i); } }
+        Spot { name: "part-" + i; layer: 2; live: App.popup-on; pushed => { App.settings-to(i); } }
     }
 }
 
@@ -381,9 +440,12 @@ export component Popups inherits Rectangle {
     panel := Rectangle {
         property <length> pad-x: App.full ? 64px : 36px;
         property <length> pad-y: App.full ? 44px : 32px;
-        property <bool> foot-on: App.popup == "add" || App.popup == "edit";
+        property <bool> foot-on: App.popup == "add" || (App.popup == "edit" && App.edit-tab < 3);
+        property <bool> sections: App.popup == "settings";
+        property <length> beside: sections ? (App.full ? 330px : 250px) : 0px;
         width: App.full ? root.width : Math.min(980px, root.width * 0.92);
-        height: Math.min(inside.preferred-height + foot.preferred-height, root.height * (App.full ? 0.88 : 0.9));
+        // Settings and Edit keep their size: one that grows or shrinks moves away from under the mouse, and the next click closes it
+        height: Math.min(App.popup == "edit" ? 2000px : sections ? (App.full ? 900px : 700px) : inside.preferred-height + foot.preferred-height, root.height * (App.full ? 0.88 : 0.9));
         x: (root.width - self.width) / 2 + (App.full ? 0px : (App.popup-x - root.width / 2) * (1 - t));
         y: App.full ? root.height - self.height * t : (root.height - self.height) / 2 + (App.popup-y - root.height / 2) * (1 - t);
         transform-scale: App.full ? 1 : 0.2 + 0.8 * t;
@@ -394,23 +456,25 @@ export component Popups inherits Rectangle {
         TouchArea {}
         flick := Flickable {
             animate content-y { duration: App.by-keys ? Move.t(250ms) : 0ms; easing: Move.ease; }
-            y: 0px; height: parent.height - foot.height;
+            x: panel.beside; width: parent.width - self.x; y: 0px; height: parent.height - foot.height;
             mouse-drag-pan-enabled: false;
             content-height: inside.preferred-height;
             inside := VerticalLayout {
-                width: panel.width;
-                padding-left: panel.pad-x; padding-right: panel.pad-x; padding-top: panel.pad-y; padding-bottom: panel.foot-on ? 0px : panel.pad-y;
+                width: panel.width - panel.beside;
+                padding-left: panel.sections ? 0px : panel.pad-x; padding-right: panel.pad-x; padding-top: panel.pad-y + (panel.sections ? 40px : 0px); padding-bottom: panel.foot-on ? 0px : panel.pad-y;
                 if App.popup == "add" && shade > 0: AddGames {}
                 if App.popup == "edit" && shade > 0: EditGame { room: panel.width - 2 * panel.pad-x; }
                 if App.popup == "settings" && shade > 0: Options {}
+                if App.popup == "settings" && shade > 0 && App.settings-reset: HorizontalLayout { alignment: end; padding-top: 6px; PopBtn { name: "reset-part"; text: "Reset to default"; clicked => { App.action("reset-part", 0px, 0px); } } }
             }
         }
         foot := VerticalLayout {
             y: parent.height - self.height; width: panel.width; height: self.preferred-height;
             padding-left: panel.pad-x; padding-right: panel.pad-x; padding-bottom: panel.foot-on ? panel.pad-y : 0px;
             if App.popup == "add" && shade > 0: AddFoot {}
-            if App.popup == "edit" && shade > 0: EditFoot {}
+            if App.popup == "edit" && App.edit-tab < 3 && shade > 0: EditFoot {}
         }
+        if panel.sections && shade > 0: Sections { x: panel.pad-x; y: panel.pad-y; width: panel.beside - panel.pad-x - 28px; height: self.preferred-height; }
         Shut { x: parent.width - 56px; y: 16px; live: App.popup-on; clicked => { App.action("close", 0px, 0px); } }
     }
 }

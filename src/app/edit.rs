@@ -4,8 +4,14 @@ use crate::{art::{self, Choice, Kind}, net};
 
 struct Pic { choice: Choice, bytes: Option<Vec<u8>>, size: String }
 #[derive(Default)]
-pub struct Editing { id: u32, tab: usize, pics: Vec<Pic>, rows: Rc<VecModel<Value>>, round: u32, matches: Vec<(u32, String)> }
-const TABS: [(&str, Kind); 3] = [("Background", Kind::Back), ("Cover", Kind::Cover), ("Logo", Kind::Logo)];
+pub struct Editing { pub id: u32, pub tab: usize, pics: Vec<Pic>, rows: Rc<VecModel<Value>>, round: u32, matches: Vec<(u32, String)> }
+const TABS: [Kind; 3] = [Kind::Back, Kind::Cover, Kind::Logo];
+pub const MUSIC: usize = 3;
+
+/// Which look at the pop-up this is. Downloads for an earlier one stop, so they do not hold up the next.
+static ROUND: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+use std::sync::atomic::Ordering::Relaxed;
+pub fn next_round() -> u32 { ROUND.fetch_add(1, Relaxed) + 1 }
 
 /// Runs on the window's own thread, after something finished elsewhere.
 pub fn later(f: impl FnOnce(&mut App) + Send + 'static) { let _ = slint::invoke_from_event_loop(move || { app(|a| { f(a); a.inst.window().request_redraw() }); }); }
@@ -63,11 +69,13 @@ impl App {
     }
     pub fn edit_tab(&mut self, tab: usize) {
         let Some(i) = self.at(self.edit.id) else { return };
-        self.edit.tab = tab.min(TABS.len() - 1);
-        self.edit.round += 1;
-        let (g, k, round) = (self.lib.games[i].clone(), TABS[self.edit.tab].1, self.edit.round);
+        self.hush();
+        self.edit.tab = tab;
+        self.edit.round = next_round();
         self.edit.pics.clear();
         self.edit.rows.set_vec(vec![]);
+        let Some(&k) = TABS.get(tab) else { self.dress_edit(); return self.songs_tab() };
+        let (g, round) = (self.lib.games[i].clone(), self.edit.round);
         // the one in use is there at once, also without internet
         if let Some(bytes) = self.files(i).path(k).and_then(|p| std::fs::read(p).ok()) {
             let from = g.from.get(k.name()).cloned().unwrap_or_default();
@@ -95,6 +103,7 @@ impl App {
             self.edit.pics.push(Pic { choice: c, bytes: None, size: "Loading".into() });
             self.edit.rows.push(self.pic_row(n, false));
             let _ = self.net.send(Box::new(move || {
+                if ROUND.load(Relaxed) != round { return }
                 let r = net::get(&url, "");
                 later(move |a| {
                     if round != a.edit.round { return }
@@ -137,7 +146,7 @@ impl App {
     }
     fn pic_row(&self, n: usize, chosen: bool) -> Value {
         let p = &self.edit.pics[n];
-        let used = self.at(self.edit.id).and_then(|i| self.lib.games[i].from.get(TABS[self.edit.tab].1.name()));
+        let used = self.at(self.edit.id).and_then(|i| self.lib.games[i].from.get(TABS[self.edit.tab].name()));
         Value::Struct(Struct::from_iter([
             ("picture".into(), Value::Image(Default::default())), ("label".into(), Value::String(p.choice.label.as_str().into())), ("size".into(), Value::String(p.size.as_str().into())),
             ("chosen".into(), Value::Bool(chosen || used.map_or(n == 0 && p.choice.url.is_empty(), |u| *u == p.choice.url))),
@@ -146,7 +155,7 @@ impl App {
     }
     pub fn choose_pic(&mut self, n: usize) {
         let Some(p) = self.edit.pics.get(n) else { return };
-        let (url, k) = (p.choice.url.clone(), TABS[self.edit.tab].1);
+        let (url, k) = (p.choice.url.clone(), TABS[self.edit.tab]);
         let Some(bytes) = p.bytes.clone() else {
             if !p.size.is_empty() && p.size != "Loading" { self.edit_tab(self.edit.tab) }
             return
@@ -163,8 +172,9 @@ impl App {
     }
     /// A picture of the player's own, from the file window or dropped on the pop-up.
     pub fn own_picture(&mut self, p: PathBuf) {
+        let Some(&k) = TABS.get(self.edit.tab) else { return self.say("Open the tab this picture is for, then drop it again") };
         match std::fs::read(&p) {
-            Ok(b) => { self.use_picture(TABS[self.edit.tab].1, &b, String::new()); self.edit_tab(self.edit.tab) }
+            Ok(b) => { self.use_picture(k, &b, String::new()); self.edit_tab(self.edit.tab) }
             Err(e) => self.say(&format!("{} cannot be read: {e}", p.display())),
         }
     }
@@ -192,7 +202,7 @@ impl App {
         (g.steam, g.looked_up) = (Some(id), false);
         self.about_id = None;
         // pictures of the wrong game go, the player's own stay
-        for (_, k) in TABS { if g.from.get(k.name()).is_some_and(|u| !u.is_empty()) { g.from.remove(k.name()); if let Some(p) = files.path(k) { let _ = std::fs::remove_file(p); } } }
+        for k in TABS { if g.from.get(k.name()).is_some_and(|u| !u.is_empty()) { g.from.remove(k.name()); if let Some(p) = files.path(k) { let _ = std::fs::remove_file(p); } } }
         self.edit.matches.clear();
         self.set("steam-open", Value::Bool(false));
         self.new_pictures(i);
@@ -204,14 +214,14 @@ impl App {
     pub fn dress_edit(&self) {
         self.set("pics", Value::Model(ModelRc::from(self.edit.rows.clone())));
         self.set("edit-tab", num(self.edit.tab as f32));
-        self.set("edit-note", Value::String("The size under each picture is its real size.".into()));
+        self.set("edit-note", Value::String(if self.edit.tab == MUSIC { "Search YouTube, listen, and choose the one to download." } else { "The size under each picture is its real size." }.into()));
         self.set("steam-matches", add::texts(self.edit.matches.iter().map(|m| m.1.clone())));
         let page = self.at(self.edit.id).and_then(|i| self.lib.games[i].steam).map_or("Not matched with a game on Steam".into(), |id| format!("Steam game {id}"));
         self.set("steam-page", Value::String(page.into()));
     }
 }
 /// The same row with the picture it already had.
-fn keep_image(mut row: Value, old: &Struct) -> Value {
+pub fn keep_image(mut row: Value, old: &Struct) -> Value {
     if let (Value::Struct(s), Some(p)) = (&mut row, old.get_field("picture")) { s.set_field("picture".into(), p.clone()) }
     row
 }

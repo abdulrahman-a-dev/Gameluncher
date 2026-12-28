@@ -378,9 +378,15 @@ IGDB was left out: it needs a secret that cannot safely ship inside a shared app
 
 ### Music
 From YouTube (owner), using the separate tool yt-dlp, which the launcher offers to download the first time (never silently). Search with `ytsearchN:`, save audio only, keep one track per game, loop it softly, fade out when a game starts. This breaks YouTube's rules and can stop working, so it stays optional.
+- Music is silent while the trailer's sound is on, and in a minimized window.
+- "Download all" takes the first result only if its title has the game's name in it and it is between 1 minute and 2 hours long; other games get none.
 
 ### Trailers
 Use the full trailer with sound: `trailers.highlights[].adaptive_trailers` (HLS H.264). The `microtrailer` files are 6 seconds with **no sound**; do not use them. Never start loading a trailer while the player is still moving.
+- Names decide which one: gameplay first, then launch, official; review quotes and updates last.
+- A kept trailer is the same small files from Steam (1080 lines, about 100 MB), handed to Windows' player by a tiny server inside the launcher that only this PC can reach.
+- One video player does everything: the trailer, and once that is scrolled away, the description's video in the middle of the window. A second player would cost 85 MB.
+- Steam's description pictures are AVIF; Windows decodes them.
 
 ### Data
 In the user's app data folder: one library file (saved safely, one backup), one settings file, folders for art, trailers, music and themes. SteamGridDB key in Windows' credential store. Playnite playtime is copied **once, read only; Playnite is never changed**. Its data is in `%APPDATA%\Playnite\library`.
@@ -434,12 +440,14 @@ Suggested crates (proposed, check current versions): `slint`, `slint-interpreter
 2. Scanning, adding, library, search, Steam, drag and drop, first run. (done 2026-12-28; the owner's folders give 30 games, 4 of them "Not sure", plus 10 from Steam)
 3. Art and the Edit pop-up. (done 2026-12-28, 38 of the owner's 40 games matched by themselves; the Music tab comes with step 6, the Game tab with step 7. SteamGridDB is written but not tested: it needs the owner's key)
 4. Glow, then Slices, then Names; full screen; keyboard, mouse and controller. (built 2026-12-28; the owner still has to judge the motion, a real controller is not tested, and a few long descriptions break their lines a little differently from the mockup)
-5. Play, watcher, playtime, Playnite copy.
-6. Trailers with sound, descriptions, music search, listening and download.
+5. Play, watcher, playtime, Playnite copy. (built 2026-12-28; the Playnite reader found 30 games in a copy of the owner's library, 21 with hours. Playnite must be closed while its hours are copied)
+6. Trailers with sound, descriptions, music search, listening and download. (built 2026-12-28; **yt-dlp itself is not tested**: it is not on the owner's PC, a stand-in answered instead)
 7. All settings and customization (9b), app behavior (9c).
 8. Theme guide, installer, updates, polish.
 
 Each step ends with something the owner can open and try, committed in git. Compare each screen with its picture in `docs/shots/`, and each movement with the mockup, before calling it done. The mockup is done only when the owner says so: motion is judged by eye, so show it, do not just report numbers.
+
+**Never let a `FocusScope` over the window take clicks** (`focus-on-click: false`): it swallowed the first click whenever another window had the keyboard. **Pop-ups keep their size** while they are open: one that shrinks moves away from under the mouse, and the next click closes it.
 
 ## 13. Still open
 1. **Which full screen border is the default:** Light until the owner picks. All three are a setting.

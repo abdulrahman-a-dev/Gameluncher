@@ -24,6 +24,9 @@ pub struct Game {
     pub favorite: bool,
     pub hidden: bool,
     pub no_trailer: bool,
+    pub no_music: bool,
+    /// The song that was chosen for it: its id on YouTube, and its title.
+    pub music: Option<(String, String)>,
     /// Pictures were looked for, and everything that exists was reached.
     pub looked_up: bool,
     /// Where each picture came from; empty for the player's own file.

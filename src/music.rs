@@ -1,10 +1,10 @@
 //! Game music: found and saved with yt-dlp (a separate program the player agrees to download), played by Windows, softly.
-use crate::{data, net};
+use crate::{data, net, scan::norm};
 use std::{path::{Path, PathBuf}, process::Command, sync::mpsc::{RecvTimeoutError, Sender, channel}, time::Duration};
 use windows::{Win32::{Media::MediaFoundation::*, System::Com::*}, core::*};
 
 #[derive(Clone, Debug, PartialEq, Default)]
-pub struct Song { pub id: String, pub title: String, pub by: String, pub length: String, pub views: String }
+pub struct Song { pub id: String, pub seconds: u64, pub title: String, pub by: String, pub length: String, pub views: String }
 
 // ---- yt-dlp
 
@@ -33,12 +33,14 @@ fn songs(json: &[u8]) -> Vec<Song> {
         let t = e["duration"].as_f64()? as u64;
         let id = s("id");
         id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_').then(|| Song {
-            id, title: s("title"), by: if e["channel"].is_string() { s("channel") } else { s("uploader") },
+            id, seconds: t, title: s("title"), by: if e["channel"].is_string() { s("channel") } else { s("uploader") },
             length: if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60) } else { format!("{}:{:02}", t / 60, t % 60) },
             views: e["view_count"].as_u64().map_or(String::new(), short),
         })
     }).collect()
 }
+/// The first result that is surely about this game, and not hours long. For downloading without asking.
+pub fn sure<'a>(name: &str, songs: &'a [Song]) -> Option<&'a Song> { songs.iter().find(|s| (60..7200).contains(&s.seconds) && norm(&s.title).contains(&norm(name))) }
 fn short(n: u64) -> String {
     let f = |v: f64, w: &str| if v < 10. { format!("{}{w}", format!("{v:.1}").trim_end_matches(".0")) } else { format!("{v:.0}{w}") };
     match n { 0..=999 => n.to_string(), 1000..=999_999 => f(n as f64 / 1e3, "K"), 1_000_000..=999_999_999 => f(n as f64 / 1e6, "M"), _ => f(n as f64 / 1e9, "B") }
@@ -59,14 +61,16 @@ pub fn kept(dir: &Path) -> Option<PathBuf> { ["m4a", "webm", "mp3", "opus", "ogg
 
 // ---- playing
 
-pub enum Ask { Play(String, f64), Volume(f64), Stop }
+pub enum Ask { /** what, how loud; the same thing again only changes the loudness */ Play(String, f64), Stop }
 #[implement(IMFMediaEngineNotify)]
-struct Quiet;
-impl IMFMediaEngineNotify_Impl for Quiet_Impl {
-    fn EventNotify(&self, event: u32, a: usize, b: u32) -> Result<()> { if event == MF_MEDIA_ENGINE_EVENT_ERROR.0 as u32 { data::log(&format!("music error {a}, {b:#x}")) } Ok(()) }
+struct Told(Box<dyn Fn() + Send + Sync>);
+impl IMFMediaEngineNotify_Impl for Told_Impl {
+    fn EventNotify(&self, event: u32, a: usize, b: u32) -> Result<()> {
+        if event == MF_MEDIA_ENGINE_EVENT_PLAYING.0 as u32 { data::log("music plays") }
+        if event == MF_MEDIA_ENGINE_EVENT_ERROR.0 as u32 { data::log(&format!("music error {a}, {b:#x}")); (self.0)() } Ok(()) }
 }
 /// Plays one thing at a time. Everything fades: a new one in over the old one's end, a stop out.
-pub fn player() -> Sender<Ask> {
+pub fn player(failed: impl Fn() + Send + Sync + 'static) -> Sender<Ask> {
     let (tx, rx) = channel();
     std::thread::spawn(move || if let Err(e) = (|| -> Result<()> { unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
@@ -74,7 +78,7 @@ pub fn player() -> Sender<Ask> {
         let mut attrs = None;
         MFCreateAttributes(&mut attrs, 1)?;
         let attrs = attrs.unwrap();
-        attrs.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &IMFMediaEngineNotify::from(Quiet))?;
+        attrs.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &IMFMediaEngineNotify::from(Told(Box::new(failed))))?;
         let factory: IMFMediaEngineClassFactory = CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_ALL)?;
         let engine = factory.CreateInstance(MF_MEDIA_ENGINE_AUDIOONLY.0 as u32, &attrs)?;
         engine.SetLoop(true)?;
@@ -84,7 +88,6 @@ pub fn player() -> Sender<Ask> {
             let still = now == want && next.is_none();
             match if still { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) } else { rx.recv_timeout(Duration::from_millis(20)) } {
                 Ok(Ask::Play(what, v)) => if on.as_ref() == Some(&what) { (want, next) = (v, None) } else { (want, next) = (0., Some((what, v))) },
-                Ok(Ask::Volume(v)) => if on.is_some() && next.is_none() { want = v },
                 Ok(Ask::Stop) => (want, next) = (0., None),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
@@ -109,6 +112,8 @@ mod tests {
         let j = br#"{"entries":[{"id":"abc-_1","title":"Elden Ring OST","channel":"Zen","duration":12232.0,"view_count":3512},{"id":"x","title":"live","duration":null},{"id":"a b","title":"bad","duration":1.0},{"id":"q","title":"Theme","uploader":"Sam","duration":335.0,"view_count":15000000}]}"#;
         let s = songs(j);
         assert_eq!(s.len(), 2);
+        assert_eq!(sure("Elden Ring", &s), None, "three hours are too long");
+        assert_eq!(sure("Theme", &s), Some(&s[1]));
         assert_eq!((s[0].length.as_str(), s[0].views.as_str(), s[1].length.as_str(), s[1].views.as_str(), s[1].by.as_str()), ("3:23:52", "3.5K", "5:35", "15M", "Sam"));
     }
 }

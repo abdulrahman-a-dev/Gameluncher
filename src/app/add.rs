@@ -47,7 +47,7 @@ impl App {
         self.closed();
         self.inst.window().request_redraw();
     }
-    fn closed(&mut self) { if self.popup == "edit" { self.edit = Default::default(); } }
+    fn closed(&mut self) { if self.popup == "edit" { self.hush(); edit::next_round(); self.edit = Default::default(); } }
     /// A short message above the bar, gone by itself.
     pub fn say(&mut self, text: &str) {
         self.set("notice", Value::String(text.into()));
@@ -77,7 +77,9 @@ impl App {
             "about" => self.to_about(),
             "list" => self.peek(true),
             "play" => self.play(),
-            "playnite" => self.copy_playnite(),
+            "reset-part" => self.reset_part(),
+            "forget-song" => self.forget_song(),
+            "get-tool" => self.get_tool(),
             "search" => { self.typing_search(true); let q = self.query.clone(); self.set_typed(q); self.keyboard(true) }
             _ => {}
         }

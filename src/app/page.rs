@@ -1,6 +1,6 @@
 //! The open game: its picture, trailer, description and buttons.
 use super::*;
-use crate::about::{self, About};
+use crate::{about::{self, About}, net, trailer};
 
 /// Which cut of a game's background: blurred for behind the grid, for a whole screen, for the top of the pop-up, for the side panel.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -47,37 +47,68 @@ impl App {
             let closed = self.now();
             self.closed_at = closed;
             slint::Timer::single_shot(std::time::Duration::from_secs(10), move || { app(|a| if !a.open && a.closed_at == closed { a.set("video", Value::Image(Default::default())); (a.player, a.pictures, a.player_asked) = (None, vec![], false) }); });
-            self.trailer = 0;
+            (self.trailer, self.clip) = (0, None);
             self.set("video-on", Value::Bool(false));
+            self.set("clip-at", num(-1.));
             self.to_page(false);
             self.held.clear();
         }
         (self.page, self.page_moves) = (Camera::default(), false);
         self.set("page-scroll", num(0.));
         self.set("open", Value::Bool(on));
+        if !on { self.tune() }
         self.following = true;
         self.inst.window().request_redraw();
     }
     /// The open page is about the selected game now: trailer and description start over, after a moment of rest.
     pub fn page_game(&mut self) {
-        (self.opened_at, self.trailer) = (self.now(), 0);
+        (self.opened_at, self.trailer, self.clip) = (self.now(), 0, None);
+        self.tunes.due = self.now() + 0.4;
+        self.set("clip-at", num(-1.));
         if let Some(p) = &self.player { p.send(Cmd::Pause) }
         self.set("video-on", Value::Bool(false));
         self.trailer_words();
         // moving fast: the text waits until the player has landed
         self.about_at = self.now() + if self.fast { 0.22 } else { 0. };
     }
-    pub fn trailer_words(&self) {
+    pub fn trailer_words(&mut self) {
         let Some(g) = self.lib.games.get(self.sel) else { return };
         self.set("trailer-word", Value::String(if g.no_trailer { "Trailer off" } else { "Trailer on" }.into()));
-        self.set("has-trailer", Value::Bool(self.trailer_file(self.sel).is_some()));
+        let has = matches!(self.trailer_of(self.sel), Some(Some(_)));
+        self.set("has-trailer", Value::Bool(has));
     }
-    fn trailer_file(&self, i: usize) -> Option<String> {
+    /// The address of a game's trailer. Some(None): it has none. None: Steam is being asked.
+    fn trailer_of(&mut self, i: usize) -> Option<Option<String>> {
         let g = &self.lib.games[i];
-        if g.no_trailer { return None }
-        let id = g.steam?;
-        self.trailers.get(&id).cloned().or_else(|| Some(root().join(format!("mockups/art/{id}_t.mp4"))).filter(|p| p.exists()).map(|p| p.display().to_string()))
+        if g.no_trailer || !self.s.trailers { return Some(None) }
+        let (Some(id), game, files) = (g.steam, g.id, self.files(i)) else { return Some(None) };
+        if self.keep && trailer::kept(files.dir()) { return Some(trailer::address(data::dir().join("art"), game)) }
+        if let Some(t) = self.trailers.get(&id) { return Some(t.clone()) }
+        if !self.keep { return Some(Some(root().join(format!("mockups/art/{id}_t.mp4"))).filter(|p| p.exists()).map(|p| p.display().to_string())) }
+        if self.trailers_asked.insert(id) {
+            let _ = self.net.send(Box::new(move || {
+                let t = trailer::find(&files.made(&format!("trailer-{id}.txt")), id);
+                edit::later(move |a| {
+                    // out of reach: asked again the next time the launcher starts
+                    a.trailers.insert(id, t.unwrap_or_else(|e| { data::log(&format!("trailer of {id}: {e}")); None }));
+                    if a.lib.games.get(a.sel).is_some_and(|g| g.steam == Some(id)) { a.trailer_words() }
+                });
+            }));
+        }
+        None
     }
+    /// It played from Steam and the player wants to keep them: saved for the next time.
+    fn keep_trailer(&self) {
+        let Some(g) = self.lib.games.get(self.sel) else { return };
+        let (Some(Some(url)), dir, name) = (g.steam.and_then(|s| self.trailers.get(&s).cloned()), self.files(self.sel).dir().to_path_buf(), g.name.clone()) else { return };
+        if self.keep && self.s.keep_trailers && !trailer::kept(&dir) { let _ = self.net.send(Box::new(move || if let Err(e) = trailer::keep(&url, &dir) { data::log(&format!("trailer of {name} was not kept: {e}")) })); }
+    }
+    /// A minimized window is silent.
+    pub fn asleep(&mut self) {
+        if self.trailer == 3 && let Some(p) = &self.player { p.send(if self.inst.window().is_minimized() { Cmd::Pause } else { Cmd::Play }) }
+        self.tune();
+    }
+    fn art_high(&self) -> f32 { let h = self.size().1; match self.opens() { Opens::Side => 300., Opens::Pop => h * 0.6, _ => h } }
 
     // ---- the description
     fn show_about(&mut self) {
@@ -86,7 +117,8 @@ impl App {
         self.about_id = Some(id);
         (self.page.target, self.page_moves) = (0., true);
         self.dress_about(&About::default());
-        let (file, name) = (self.files(self.sel).made("about.json"), self.lib.games[self.sel].name.clone());
+        let _ = self.trailer_of(self.sel);
+        let (file, name) = (self.files(self.sel).made(&format!("about-{}.json", steam.unwrap_or(0))), self.lib.games[self.sel].name.clone());
         let _ = self.net.send(Box::new(move || {
             let a = match steam { Some(s) => about::load(&file, s), None => None };
             edit::later(move |x| if x.about_id == Some(id) { let none = About { short: format!("Steam has no description of {name}."), ..Default::default() }; x.dress_about(a.as_ref().unwrap_or(&none)) });
@@ -97,16 +129,42 @@ impl App {
         // room between two pieces is the larger of what each asks for, like on a web page
         let (over, under) = (|k: &str| match k { "h" => 34., "p" => 10., "l" => 6., _ => 18. }, |k: &str| match k { "h" | "p" => 10., "l" => 6., _ => 18. });
         let mut last = 26f32;
-        let v: Vec<Value> = a.parts.iter().filter(|(k, _)| ["h", "p", "l"].contains(&k.as_str())).map(|(k, t)| {
-            let gap = last.max(over(k));
-            last = under(k);
-            Value::Struct(Struct::from_iter([("kind".into(), Value::String(k.as_str().into())), ("text".into(), Value::String(t.as_str().into())), ("picture".into(), Value::Image(Default::default())), ("wide".into(), num(0.)), ("high".into(), num(0.)), ("gap".into(), num(gap))]))
+        let v: Vec<Value> = a.parts.iter().map(|p| {
+            let gap = last.max(over(&p.kind));
+            last = under(&p.kind);
+            Value::Struct(Struct::from_iter([("kind".into(), Value::String(p.kind.as_str().into())), ("text".into(), Value::String(if ["i", "v"].contains(&p.kind.as_str()) { "" } else { &p.text }.into())), ("picture".into(), Value::Image(Default::default())), ("wide".into(), num(p.wide)), ("high".into(), num(p.high)), ("gap".into(), num(gap))]))
         }).collect();
+        self.clips = a.parts.iter().map(|p| (p.kind == "v").then(|| p.text.clone())).collect();
+        self.about_pics = a.parts.iter().enumerate().filter_map(|(i, p)| match p.kind.as_str() { "i" => Some((i, p.text.clone())), "v" if !p.poster.is_empty() => Some((i, p.poster.clone())), _ => None }).collect();
+        SEEN.take();
+        (self.seen, self.clip) = (Default::default(), None);
         // laying out a whole description takes 70 ms, so `page_frame` adds it piece by piece
         self.about_rows = Default::default();
         self.set("about", Value::Model(ModelRc::from(self.about_rows.clone())));
         self.about_left = v.into();
         self.inst.window().request_redraw();
+    }
+    /// The description's pictures, once the player stays with this game.
+    fn fetch_about_pics(&mut self) {
+        let (Some(id), files) = (self.about_id, self.files(self.sel)) else { return };
+        let most = (760. * self.inst.window().scale_factor()) as u32;
+        for (i, url) in std::mem::take(&mut self.about_pics) {
+            // kept under the last part of its address, which is different for every picture
+            let name = url.split('?').next().unwrap_or("").rsplit('/').next().unwrap_or("").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').collect::<String>();
+            let (d, q, file) = (self.g.device.clone(), self.g.queue.clone(), files.made(&format!("about-{name}")));
+            let _ = self.net.send(Box::new(move || {
+                let b = std::fs::read(&file).ok().or_else(|| { let b = net::get(&url, "").ok()?; let _ = std::fs::create_dir_all(file.parent()?).and_then(|_| std::fs::write(&file, &b)); Some(b) });
+                let Some(p) = b.and_then(|b| gfx::decode(&b)) else { return };
+                let (w, h) = p.dimensions();
+                let t = gfx::upload(&d, &q, if w > most { gfx::fill(&p, most, (h * most / w).max(1)) } else { p });
+                edit::later(move |a| if a.about_id == Some(id) && let Some(Value::Struct(mut s)) = a.about_rows.row_data(i) {
+                    s.set_field("picture".into(), img(&t));
+                    // the page rarely leaves the size out; then it is known only now
+                    if App::field(&s, "wide") <= 0. || App::field(&s, "high") <= 0. { s.set_field("wide".into(), num(w as f32)); s.set_field("high".into(), num(h as f32)) }
+                    a.about_rows.set_row_data(i, Value::Struct(s));
+                });
+            }));
+        }
     }
     pub fn scroll_page(&mut self, by: f32) { self.page.target += by; self.page_moves = true; self.inst.window().request_redraw() }
     pub fn to_about(&mut self) {
@@ -127,11 +185,12 @@ impl App {
         if v > 0. { self.s.trailer_volume = v.min(1.) }
         self.sound()
     }
-    fn sound(&mut self) {
+    pub fn sound(&mut self) {
         self.s.muted = self.muted;
         self.set("muted", Value::Bool(self.muted));
         self.set("volume", num(self.s.trailer_volume as f32));
-        if let Some(p) = &self.player { p.send(Cmd::Sound(!self.muted, self.s.trailer_volume)) }
+        if let Some(p) = &self.player { p.send(Cmd::Sound(!self.muted && self.clip.is_none(), self.s.trailer_volume)) }
+        self.tune();
     }
     pub fn favorite(&mut self) {
         let Some(g) = self.lib.games.get_mut(self.sel) else { return };
@@ -175,29 +234,47 @@ impl App {
         if !self.open && !self.fast && now - self.picked_at > 0.6 { self.show_about() }
         if !self.open { return busy }
         if self.about_at > 0. { if now >= self.about_at { self.about_at = 0.; self.show_about() } else { busy = true } }
+        if self.tunes.due > 0. { if now >= self.tunes.due { self.tune() } else { busy = true } }
+        for (i, on) in SEEN.take() { if on { self.seen.insert(i); } else { self.seen.remove(&i); } }
+        if !self.about_pics.is_empty() && !self.launching { if now - self.opened_at > 1.2 && self.about_left.is_empty() { self.fetch_about_pics() } else { busy = true } }
+        // one player for all: the trailer, or once that is scrolled away, the description's video in the middle of the window
+        let past = self.page.pos > 0.6 * self.art_high();
+        let clip = if !past { None } else if self.page_moves { self.clip } else {
+            let v: Vec<usize> = self.seen.iter().copied().filter(|&i| self.clips.get(i).is_some_and(|c| c.is_some())).collect();
+            v.get(v.len() / 2).copied()
+        };
+        if clip != self.clip && !self.launching {
+            (self.clip, self.trailer, self.opened_at) = (clip, 0, now);
+            self.set("video-on", Value::Bool(false));
+            self.set("clip-at", num(-1.));
+            if let Some(p) = &self.player { p.send(Cmd::Pause) }
+        }
         // loading starts after 200 ms of rest, playing after 1 second. Starting the player itself takes 45 ms: not during the movement
         let t = now - self.opened_at;
-        if self.trailer == 0 && t > if self.player.is_some() { 0.2 } else { 0.8 } {
-            self.trailer = 1;
-            match self.trailer_file(self.sel) {
-                None => self.trailer = 9,
-                Some(url) => {
+        let mut idle = past && clip.is_none();
+        if self.trailer == 0 && !idle && t > if self.player.is_some() { 0.2 } else { 0.8 } {
+            let from = match clip { Some(i) => Some(self.clips[i].clone()), None => self.trailer_of(self.sel) };
+            match from {
+                None => idle = true,
+                Some(None) => self.trailer = 9,
+                Some(Some(url)) => {
                     self.make_player();
-                    if let Some(p) = &mut self.player { p.reset(); p.send(Cmd::Load(url)); p.send(Cmd::Sound(!self.muted, self.s.trailer_volume)) } else { self.trailer = 0 }
+                    let sound = !self.muted && clip.is_none();
+                    if let Some(p) = &mut self.player { self.trailer = 1; p.reset(); p.send(Cmd::Load(url)); p.send(Cmd::Sound(sound, self.s.trailer_volume)) }
                 }
             }
-        } else if self.trailer == 1 && t > 1. { self.trailer = 2; if let Some(p) = &self.player { p.send(Cmd::Play) } }
+        } else if self.trailer == 1 && (clip.is_some() || t > self.s.trailer_delay) { self.trailer = 2; if let Some(p) = &self.player { p.send(Cmd::Play) } }
         let g = self.g.clone();
         if self.trailer >= 1 && let Some(p) = &mut self.player {
-            if let Some(e) = p.error() { data::log(&e); if let Some(s) = &mut self.script { s.notes.push(e) } }
+            if let Some(e) = p.error() { data::log(&e); self.trailer = 9; if let Some(s) = &mut self.script { s.notes.push(e) } }
             if let Some(i) = p.newest(&g) {
                 let v = Value::Image(self.pictures[i].clone());
                 self.set("video", v);
-                if self.trailer == 2 { self.trailer = 3; self.set("video-on", Value::Bool(true)); if let Some(s) = &mut self.script { s.notes.push(format!("trailer: first picture {t:.2} s after opening")) } }
+                if self.trailer == 2 { self.trailer = 3; match clip { Some(i) => self.set("clip-at", num(i as f32)), None => { self.set("video-on", Value::Bool(true)); self.keep_trailer() } } self.tune(); if let Some(s) = &mut self.script { s.notes.push(format!("trailer: first picture {t:.2} s after opening")) } }
                 if let Some(s) = &mut self.script { s.pictures += 1 }
             }
         }
-        busy || t < 1.2 || self.trailer == 0
+        busy || t < 1.2 || self.trailer == 0 && !idle || self.trailer == 1
     }
     /// The video player takes a moment to start, so it is made on another thread.
     fn make_player(&mut self) {
