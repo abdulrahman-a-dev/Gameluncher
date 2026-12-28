@@ -1,0 +1,100 @@
+// What the launcher gives every theme. Themes read this and decide how it looks and moves.
+
+export struct Game {
+    name: string,
+    line: string,       // "31 hours, today"
+    hours: string,      // "31 hours played"
+    when: string,       // "Today"
+    cover: image,       // sized for a grid or row
+    tall: image,        // full size cover
+    bloom: image,       // the cover's own colors, blurred, for the light behind it
+    logo: image,
+    accent: color,
+    on-accent: color,
+    glow: color,
+    slot: int,          // place in the list; kept while the game is filtered out
+    shown: bool,
+    jump: bool,         // came back into the list: appear at the new place, do not glide there
+}
+
+export struct Place { x: length, y: length, w: length, h: length }
+export struct Slice { x: length, w: length }
+
+export global App {
+    in property <[Game]> games;          // fixed order; `slot` is the place on screen
+    in property <int> count;
+    in property <int> selected;
+    in property <bool> fast;             // moving fast: use the short version of every movement
+    in property <bool> glide;            // places changed because the list changed, not the window size
+    in property <bool> full;
+    in property <string> query;
+
+    in property <image> back-a;
+    in property <image> back-b;
+    in property <bool> back-b-on;
+    in property <length> camera;         // how far the list is scrolled, moved by the camera spring
+
+    // the light around the selected cover, drawn by the launcher. 3 entries: one lit, two fading
+    in property <[int]> lit;             // which game each entry belongs to, -1 for none
+    in property <[image]> rims;
+    in property <int> lit-now;
+    in property <float> bloom-size;
+    in property <float> bloom-light;
+    out property <length> rim-margin: 64px;
+
+    // Slices: places worked out by the launcher, because each depends on all before it
+    in property <[Slice]> slices;
+    in property <image> soft-cover;      // the selected cover with softened sides
+
+    // the open game
+    in property <bool> open;
+    in property <image> page-back;
+    in property <image> video;
+    in property <bool> video-on;
+    in property <bool> muted: true;
+
+    callback hover(int);
+    callback press(int);
+    callback play();
+    callback close();
+    callback mute();
+    callback key(string, bool) -> bool;
+    callback key-up(string);
+    callback wheel(length);
+}
+
+export global Move {
+    out property <easing> ease: cubic-bezier(0.2, 0.9, 0.25, 1);
+    // the mockup's spring, fitted: never more than 1.7% away from it
+    out property <easing> spring: cubic-bezier(0.397, 1.203, 0.218, 1.01);
+    out property <easing> widen: cubic-bezier(0.7, 0, 0.15, 1);
+    out property <easing> css: cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+// two pictures that cross-fade
+export component Backdrop inherits Rectangle {
+    for on[i] in [!App.back-b-on, App.back-b-on]: Image {
+        width: 100%; height: 100%;
+        image-fit: cover;
+        source: i == 0 ? App.back-a : App.back-b;
+        opacity: on ? 1 : 0;
+        animate opacity { duration: App.fast ? 250ms : 600ms; easing: Move.css; }
+    }
+}
+
+export component Keys inherits FocusScope {
+    init => { self.focus(); }
+    key-pressed(e) => { return App.key(e.text, e.repeat) ? EventResult.accept : EventResult.reject; }
+    key-released(e) => { App.key-up(e.text); return EventResult.accept; }
+}
+
+export component Hint inherits HorizontalLayout {
+    in property <string> letter;
+    in property <string> text;
+    spacing: 8px;
+    Rectangle {
+        width: 28px; height: 28px; border-radius: 14px; background: #eef0f3;
+        Text { text: letter; color: #0d0f12; font-size: 14px; font-weight: 700; }
+    }
+    Text { text: root.text; color: #eef0f3; font-size: 17px; font-weight: 500; vertical-alignment: center; }
+}

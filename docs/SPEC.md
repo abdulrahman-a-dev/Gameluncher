@@ -1,0 +1,442 @@
+# Game launcher: complete spec
+
+Written 2026-12-28 so a new chat can build the real app without the old conversation.
+**Status:** the owner approved the mockup ("this is a perfect UI until now, I like everything about it"). Step 0 (the proof) passed on 2026-12-28, see section 12. **The job now is the real application, Rust only.**
+
+**How to use this file**
+1. Read it all, and look at every picture in `docs/shots/`.
+2. Run the mockup and play with it: `node mockups/serve.js`, then http://localhost:4174. It is the exact reference for look and movement. If this text and the mockup disagree, the mockup wins, except where this file says "mockup only".
+3. The mockup is throwaway web code. Rebuild it in Rust, do not port or embed it. Read its CSS and script for any value this file leaves out.
+4. **The final app must look and move the same as the mockup**, and be a complete app around it: more settings, more customization, more of everything (owner). Do not redesign what exists.
+
+"Owner" marks what the owner decided. "Proposed" marks details filled in for them, which they can still change.
+
+---
+
+## 1. What it is and why
+A Windows game launcher in **pure Rust**. The owner uses Playnite and dislikes two things: the interface feels **sluggish**, and good quality art is **hard to get**.
+
+Owner's goals:
+- Finds games in ordinary folders, not only store games, and works out which exe runs the game.
+- Drop in a shortcut or exe to add a game. Name and all art arrive by themselves.
+- Art in the best quality that exists: cover, background, logo, icon. Also trailers, music, and the Steam description with its moving pictures.
+- Very smooth, clean, premium. **It must not look like PlayStation or Apple.** Those were only examples of how smooth and clean it should feel.
+- One app with everything inside it, **not separate pages**.
+- Normal mode and full screen mode. Mouse, keyboard and **any** controller (the owner has an Xbox one).
+- Swappable themes that other people can make and share.
+- Low memory use, almost nothing while a game runs.
+- For the owner first, but easy to share: nothing tied to this PC.
+
+It fails if it stutters, if it adds a wrong game, exe or blurry picture without saying so, or if it slows down the game being played.
+
+Not in the first version (proposed): Mac, Linux, buying games, cloud sync, friends, emulators, finding Riot and Xbox games automatically (drop a shortcut instead).
+
+## 2. Things the owner rejected (do not bring back)
+| Rejected | Wanted instead |
+|---|---|
+| PlayStation or Apple look | its own look |
+| Taking a wrong or unsure match silently | say "Not sure" and make the owner choose |
+| Glow in normal mode opening a game as a pop-up | a side panel |
+| Names showing the game in half the window ("small and cluttered") | the page fills the whole window |
+| Having to click a name to change the page | hovering is enough |
+| Any wait before hover reacts (an earlier 100 ms rest rule) | the game changes as the mouse moves over it, section 6 |
+| The page changing when the mouse only passes over another name | the context-menu triangle rule, section 6 |
+| The Lock border (corner pieces) | Light, Spill or Combined |
+| **Any border in normal mode** | none, also not for keyboard focus |
+| A thin line drawing itself around the cover ("super generic") | a futuristic light border, full screen only, section 5 |
+| Slices **zooming** into the page | it only widens left and right, section 7 |
+| Search refreshing the list | games glide to their new place, section 8 |
+| Web-based interface | pure Rust |
+
+## 2b. What "finished" means (owner)
+Not a UI mockup. A real Windows program the owner installs and uses every day, and that can be given to other people.
+- Everything faked in the mockup is real: scanning, adding, art, trailers, descriptions, music download and playback, playtime, launching, Playnite copy.
+- Everything the mockup does looks and moves the same.
+- On top of that: full settings and customization (section 9b), app behavior (section 9c).
+
+## 3. Themes and modes
+One theme is chosen for normal mode and one for full screen, both in Settings.
+
+| Theme | Normal mode | Full screen | How a game opens |
+|---|---|---|---|
+| **Glow** | yes (default) | yes | normal: side panel. Full screen: pop-up from the bottom |
+| **Slices** | no | yes (default) | the slice widens until it is the page |
+| **Names** | yes | yes | the page is always there, behind the names |
+
+Shared by all themes:
+- **Selecting** a game (hover, arrows, controller) changes the accent color and the background picture, which cross-fades in 600 ms.
+- **Accent color:** the most colorful pixel of the cover, shrunk to 24x36, gives the hue. On dark: HSL(hue, 72%, 74%) with near-black text. On light (Names list): HSL(hue, 62%, 30%) with white text.
+- **An open game shows:** logo, Play, hours played and last played, then Favorite, Trailer, Edit, Hide, About. There is no download-music button on the game page (owner). Below: short description, Made by / Released / Type, then the full Steam description with pictures and videos. Description videos play only while visible.
+- **Trailer:** the picture shows first. After **1 second** the trailer fades in over 900 ms, **silent**, looping. Prefer gameplay trailers over ones full of review quotes (proposed).
+- **Sound button** (owner): a **round button with a speaker icon** (48 px, dark, white icon) in the **bottom left corner of the trailer**; the logo sits above it. One press turns the sound on or off, and the choice stays for the next games. Trailers start silent. Hidden when the game has no trailer. In Names it is visible once the names have slid away, and resting on it does not bring them back. On hover or focus the circle **stretches to the right into a volume slider** (48 to 196 px, 300 ms, ease); clicking the icon still mutes. Dragging to zero mutes, and unmuting returns to the last volume. With a controller: right from the button enters the slider, left and right change it by 10.
+- **Music:** plays softly while a game is open.
+- Trailers and music can each be turned off, for everything or per game, and downloaded per game or for all.
+- Settings, Add games and Edit are always pop-ups over the library.
+
+### Fonts and colors
+| | Glow | Slices | Names |
+|---|---|---|---|
+| Font (open license, in `mockups/fonts`) | Onest | Archivo, names condensed to 75% width | Schibsted Grotesk |
+| Background | #0D0F12 | #050505 | #DDE3E7 (light) |
+| Text | #EEF0F3 | #EEF0F3 | #12181D |
+| Quiet text | #A3AAB4 | #A3AAB4 | #4C5963 |
+| Panels | #171A1F | #121212 | #F0F3F5 |
+| Button corners | 10 px | 3 px | 20 px |
+| Pop-up corners | 22 px | 4 px | 30 px |
+
+Names' game page is dark: background #0C1013, white text.
+
+### Named movements
+| Name | Value |
+|---|---|
+| ease | cubic-bezier(0.2, 0.9, 0.25, 1) |
+| spring | goes slightly past the end: 0, 0.42 at 14%, 0.86 at 28%, 1.025 at 44%, 1.012 at 58%, then 1 |
+| widen | cubic-bezier(0.7, 0, 0.15, 1) |
+
+If Windows is set to reduce motion, replace every movement with a 100 ms fade.
+
+### Holding a button: everything keeps pace (owner, very important)
+All themes, above all full screen: a player holds a direction on the controller or keyboard, and movement and effects must stay smooth and **move as fast as the player does**. Also applies to sweeping the mouse quickly.
+- **One rhythm** while held: first repeat after 380 ms (controller), then a step about every 90 ms. Keyboard repeats are limited to the same pace.
+- **Moving fast** = two selections less than 240 ms apart, ending after 200 ms of rest. Then everything has a short version: background cross-fade 250 ms; cover grow, neighbors and dimming 120 ms; light race 160 ms, sheet of light 220 ms, bloom 180 ms; slice width 320 ms (soft curve); names 120 ms.
+- **The camera never snaps** (owner): slow steps give a slow glide, holding gives a fast but equally smooth one. Scrolling is a critically damped spring (stiffness 11 rad/s) whose speed carries over between steps; it is never restarted or given a short version. The selection is kept in the middle part of the screen (margin up to 35%) so the camera's lag never hides it.
+- **Heavy work waits for landing:** trailer loading (200 ms of rest) and the description (220 ms).
+- Backgrounds are decoded before they are needed.
+- Target: holding through the whole library, selected game on screen and under 1 in 100 late frames.
+
+## 4. Glow, normal mode
+![Glow, normal mode](shots/01-glow-normal.jpg)
+- Grid of covers, each at least 172 px wide, 2:3, corners 12 px, gaps 22 px sideways and 30 px down. Name and "31 hours, today" below.
+- Background: the selected game's picture, heavily blurred (50 px) under a 72% dark layer. Make the blur once per game and save it, never live.
+- Floating bar at the bottom center: Search, sort, Favorites, Hidden, Add games, Settings, Full screen.
+- **Selected cover:** grows to 105.5% in 350 ms (spring) with a soft shadow in the game's color. **No border.**
+
+**Opening a game: side panel**
+![Side panel open](shots/02-glow-normal-open.jpg)
+![Panel frames](shots/a4-glow-normal-panel.jpg)
+- Panel 420 px wide, 16 px from the window edges, slides in from the right in 500 ms (ease).
+- At the same time the covers glide to their new places in 500 ms (ease), and the bottom bar re-centers in the space left. Nothing jumps.
+- Clicking another game while it is open changes the panel, with a 450 ms picture fade. Hover does not change it.
+- Close with the X or Esc. Everything glides back and the same game stays selected.
+
+## 5. Glow, full screen
+![Glow full screen](shots/03-glow-full-light.jpg)
+- The sharp background picture fills the screen, fading to dark towards the bottom. One row of 210 px covers at the bottom, 26 px apart. Button hints bottom right.
+- The search bar is hidden in full screen in the mockup. The app needs search here too, with an on-screen keyboard for controllers (proposed).
+
+**The light around the selected cover** is built only for full screen. All three start with a glow behind the cover, made from the **cover's own blurred colors** (30 px blur, saturation 190%, brightness 125%; grows 80% to 112% to 104% in 900 ms), and a **sheet of light** that crosses the cover once, diagonally, in 850 ms after 120 ms. When selection leaves, the light fades in 220 ms.
+
+**Light (default, owner likes it very much)**
+![Light frames](shots/a1-border-light.jpg)
+1. 0 ms: two white sparks appear at the bottom center.
+2. They race up both sides at once and meet at the top center at **680 ms**, curve (0.62, 0.02, 0.18, 1). Each has a tail 46 degrees long.
+3. Behind them the rim stays lit: 3 px wide, 7 px outside the cover, corners 18 px. Its color is **taken from the cover right next to it** (blurred cover, saturation 260%, brightness 170%), so the bottom can be green while the top is blue.
+4. The sparks fade between 660 and 1000 ms.
+5. From 800 ms one soft highlight keeps circling the rim, one round in **5.5 seconds**.
+
+**Spill** (owner also likes it: the bigger cover and the smoothness)
+![Spill](shots/03-glow-full-spill.jpg)
+![Spill frames](shots/a3-border-spill.jpg)
+No line. The cover grows to 112% and its colors light up the area around it (58 px blur). The others go to 42% brightness and step 16 px aside in 450 ms.
+
+**Combined**
+![Combined](shots/03-glow-full-combined.jpg)
+![Combined frames](shots/a9-border-combined.jpg)
+Spill's bigger cover, dimmed neighbors and room light, with Light's rim racing around the bigger cover.
+
+**Settings choice (owner):** Light, Spill or Combined. In the mockup the yellow buttons switch between them. Lock was rejected.
+
+**Opening a game: pop-up from the bottom**
+![Pop-up open](shots/04-glow-full-open.jpg)
+![Pop-up frames](shots/a6-glow-full-popup.jpg)
+Full width, up to 88% of the height, rises from below the screen in 600 ms (ease) while the screen behind darkens to 60% black in 300 ms. Closing slides it down in 300 ms.
+
+## 6. Names
+![Names](shots/07-names.jpg)
+- Big names on the left, each with the **game's icon** beside it. Name size: 3.3% of the window width, 28 to 50 px (full screen 4.4%, 40 to 76 px), bold, tight letter spacing.
+- The selected name is dark, moves 16 px right (spring, 350 ms) and shows its hours below. The others are gray with icons at 60%.
+- The game page **fills the whole window behind the names**. The list sits on a light panel that fades out to the right.
+- **Hovering a name changes the page behind it. No click.** The picture cross-fades in 600 ms, and the trailer starts 1 second later.
+
+**Names hide and return**
+![Names hidden](shots/08-names-page.jpg)
+![Hide frames](shots/a8-names-hide.jpg)
+- When the mouse leaves the list to the right, list and top bar slide away in 550 ms (ease). The trailer has the whole window. Play is bottom left, quiet buttons bottom right.
+- A small "Games" tab stays at the left edge.
+- They slide back when the mouse is within 5% of the left edge, the tab is clicked, or left is pressed on keyboard or controller.
+- Clicking a name, or A / Enter, hides the list and puts focus on Play. B or Esc brings the list back.
+- Scrolling down shows the description over a dark background:
+![Description](shots/09-names-about.jpg)
+
+**Hover is instant, everywhere** (owner, 2026-12-28: a delay before the launcher notices the mouse is "so annoying"). In every theme and mode, the game under the mouse is selected at once, on each game the mouse passes. No rest timer.
+
+**One exception, Names only: moving sideways to the page**
+![Triangle rule](shots/10-names-hover-triangle.jpg)
+
+When the mouse goes from a name towards the page, it crosses other names. Those must not take over.
+1. Remember where the mouse was up to **120 ms** ago (point A).
+2. Draw a triangle from A to the top and bottom of the list's right edge.
+3. The mouse is **aiming at the page** only if it is inside that triangle, moved at least 3 px right, and moved **more sideways than up or down**: keep the current game.
+4. If it stops on another name while aiming, change **120 ms** after the last movement.
+5. Otherwise change immediately.
+
+Full screen uses the same layout with larger names:
+![Names full screen](shots/15-names-full.jpg)
+
+## 7. Slices (full screen only)
+![Slices](shots/05-slices.jpg)
+- Every game is a full-height strip of its cover, at least 58 px wide with 4 px gaps, at 50% brightness. The name runs up the strip in condensed bold.
+- The selected strip opens to show the whole cover (width = 2/3 of the height) in 550 ms (ease), at full brightness. A small accent label at its bottom shows the hours. The cover picture itself never changes size.
+
+**Opening a game: it widens, it does not zoom**
+![Slice frames](shots/a7-slices-open.jpg)
+
+760 ms, curve "widen". The slice already fills the screen from top to bottom, so **only left and right move**.
+1. The slice's left edge travels to the left of the screen and its right edge to the right of the screen, both arriving together.
+2. The other slices are **pushed out** by those edges at the same speed. They are not covered and not darkened.
+3. The game page is already in place behind, at its final size, and is uncovered as the slice widens. **Nothing scales.**
+4. The cover stays exactly where it was. Its left and right sides soften (0 to 18% by 30% of the time), then it dissolves into the page picture, gone by 85%.
+5. The logo fades up 18 px from 60% of the time, and Play and the buttons from 70%.
+6. The trailer starts 1 second after opening.
+
+Closing plays the same thing backwards in 560 ms, ending on the same slice.
+![Slices page](shots/06-slices-open.jpg)
+
+## 8. Search, sort, favorites, hidden
+![Search frames](shots/a5-search.jpg)
+- Typing anywhere in normal mode starts searching at once.
+- The list never refreshes:
+  - games that stay **glide** from their old place to the new one in 520 ms (ease), above the others
+  - games that leave fade out and shrink to 86% where they stood, in 240 ms
+  - games that come back fade in from 86% in 380 ms, after 90 ms
+- Typing fast must work: each new movement starts from where things are at that moment.
+- Sorting, Favorites, Hidden, and adding games move the same way. New games rise 60 px into place in 700 ms (spring).
+- Sort: last played (default), name, playtime.
+
+## 9. Pop-ups and launch
+| Add games | Settings |
+|---|---|
+| ![Add games](shots/11-add-games.jpg) | ![Settings](shots/12-settings.jpg) |
+
+| Edit: art | Edit: music | Volume slider |
+|---|---|---|
+| ![Edit art](shots/13-edit-art.jpg) | ![Edit music](shots/16-edit-music.jpg) | ![Volume](shots/17-volume-slider.jpg) |
+
+- In normal mode a pop-up grows out of the button that opened it, from 20% size to full in 550 ms (spring), and shrinks back in 300 ms; the screen behind darkens to 60% black in 300 ms. In full screen it rises from the bottom in 600 ms (ease). A click outside, the X, Esc or B closes it.
+- **Add games** lists everything found. "Ready" games need nothing. "Not sure" games come first and must be answered. The button says "Choose for 2 more", then "Add all 5". Rows rise in one after another, 120 ms apart.
+- **Edit** (owner; it replaces "Change art") is one pop-up titled "Edit <game>" with tabs **Background, Cover, Logo, Music**. Art tabs show the **real pixel size** under each picture; the chosen one has an accent outline.
+- **Music tab:** a search box already filled with "<name> soundtrack" that searches on opening; typing anything else works too. Results show picture, title, channel, length and views, everything YouTube returns. **Listen** plays one inside the pop-up (the trailer pauses; closing stops it). **Download** saves that one as the game's music, and the pop-up shows which is chosen.
+- In the mockup the search is real and the download is faked. The app uses yt-dlp for search and download, and plays the audio itself.
+- **Launch:**
+![Launch](shots/14-launch.jpg)
+  The game's picture fills the screen (from 118% to 100%) and the logo grows in from 80%, in 1.1 seconds. At about 2.2 seconds both fade and the launcher closes.
+
+## 9b. Settings and customization
+The owner asked for more settings, more customization and more of everything. Everything marked here beyond the mockup is **proposed**: build it, keep each default equal to the mockup, and show the owner.
+One pop-up like today's, with sections down the left side. Every change shows at once, no Save button. Each section has "Reset to default".
+
+| Section | Settings (default) |
+|---|---|
+| Look | theme for normal mode (Glow); theme for full screen (Slices); full screen border: **Light**, Spill, Combined (owner); accent color from each cover (on) or one fixed color; cover size in the grid (172 px) and row (210 px); names under covers (on); hours under covers (on); background blur strength (50 px) and darkness (72%); interface size 80 to 150% (100) |
+| Motion | animation speed 50 to 150% (100); reduce motion (follow Windows); cover shine sweep (on); circling highlight (on); camera softness (mockup value) |
+| Sound | trailer volume and mute (muted); game music (on) and volume (30%); interface sounds for moving and opening (off) |
+| Trailers and music | trailers on; delay before a trailer starts (1 s); keep on disk or stream; download all; per-game on/off lives on the game |
+| Library | game folders (add, remove, rescan); ignored folders and exes; check for new games at start (on); hidden games; default sort; custom collections shown as filters; Playnite playtime copy |
+| Art | SteamGridDB key; preferred source per picture kind; refetch missing art; refetch all; storage used and clear cache |
+| Controls | change keys and controller buttons; button icons: automatic, Xbox, PlayStation; repeat delay (380 ms) and speed (90 ms); vibration (off) |
+| App | start with Windows (off); start in full screen (off); open in full screen when a controller is pressed (off); tray icon (off); what happens while a game runs (close, owner) ; data folder; back up and restore the library; check for updates; about, "Made with Slint", licenses |
+| Themes | list of installed themes with preview; add from a zip or folder; open themes folder; reload |
+
+**Edit a game** also gets (proposed), as a further tab "Game": name, exe to start, launch arguments, run as administrator, working folder, hours played correction, collections, trailer and music on/off, open folder, remove from library (never deletes game files).
+
+## 9c. Being an app (proposed unless marked)
+- One `.exe` with its own icon, an installer for one user without administrator rights, and an uninstaller that asks before removing the library.
+- Only one copy runs; starting it again brings the window forward.
+- Remembers window size, position, mode, theme and the selected game.
+- Correct at any window size from 900x600 to 4K, any Windows scaling, several monitors, any refresh rate. Movement is timed in milliseconds, never in frames.
+- First run: choose game folders (common ones suggested), scan, answer "Not sure" games, optionally add the SteamGridDB key and copy Playnite hours. No folder is assumed.
+- Drag and drop an exe, shortcut or folder anywhere. A game can also be started from a jump list on the taskbar.
+- A log file in the data folder; after a crash the next start offers to open it. No telemetry.
+- Text kept in one place so other languages can be added; English first.
+- Empty library, offline, and first-download states are designed, not blank.
+
+### Controls
+| | Controller | Keyboard |
+|---|---|---|
+| Move | D-pad or left stick; repeats every 110 ms after 380 ms | arrows |
+| Open / press | A | Enter |
+| Back | B | Esc |
+| Favorite | X | |
+| Full screen on/off | Y | F11 |
+| Settings | Menu | |
+
+- Moving goes to the nearest item in that direction. Items in line with the current one come first, by distance. Without that rule, down in Names skipped games.
+- In an open game, down past the last button scrolls the description, and up scrolls back.
+- After closing anything, focus returns to the same game.
+- Show button icons for the controller being used (Xbox or PlayStation style).
+
+## 9d. Every animation and movement in one place
+ease = cubic-bezier(.2,.9,.25,1). spring and widen are defined in section 3. "Fast" = while moving fast (section 3, Holding a button).
+
+| What | From, to | Time and curve | Fast |
+|---|---|---|---|
+| Background picture change | cross-fade | 600 ms | 250 ms |
+| Grid cover selected (normal) | scale 1 to 1.055, shadow to game color | 350 ms spring; shadow 300 ms | 120 ms |
+| Side panel in and out | from 100% + 24 px right | 500 ms ease | |
+| Grid and bottom bar making room | old place to new | 500 ms ease | |
+| Panel picture on another game | fade | 450 ms | 120 ms |
+| Full screen row, neighbors step aside (Spill) | 16 px | 450 ms ease | 120 ms |
+| Full screen cover grow | 1 to 1.055, Spill 1.12 from bottom (85%) | 450 ms spring | 120 ms |
+| Spill dimming | 100% to 42% brightness, 70% saturation | 350 ms | 100 ms |
+| Light bloom | scale .8, 1.12 at 45%, 1.04 | 900 ms ease | 180 ms |
+| Sheet of light | crosses once | 850 ms after 120 ms, cubic-bezier(.4,0,.2,1) | 220 ms, no wait |
+| Rim race | 0 to 181 degrees both sides | 680 ms cubic-bezier(.62,.02,.18,1) | 160 ms |
+| Sparks | full to 66%, then fade | 1 s linear | 240 ms |
+| Circling highlight | one turn | 5.5 s linear, forever, from 800 ms | from 200 ms |
+| Light leaving | fade | 220 ms | 100 ms |
+| Glow full screen pop-up | from below the screen; backdrop to 60% | 600 ms ease; 300 ms | |
+| Slice selected | 58 px min to 2/3 of height | 550 ms ease | 320 ms cubic-bezier(.3,.6,.4,1) |
+| Slice brightness | 50% to 100% | 400 ms | 100 ms |
+| Slice hours label | fade in | 300 ms after 300 ms | 100 ms |
+| Slice opening / closing | widens to the screen, section 7 | 760 ms widen / 560 ms back | |
+| Name selected | 0 to 16 px right, gray to dark | 350 ms spring; color 200 ms | 120 ms; 80 ms |
+| Name hours line | height 0 to 28 px | 300 ms ease | 100 ms |
+| Names list hide and show | slides off left | 550 ms ease, fade 400 ms | |
+| "Games" tab | slides in | 400 ms ease after 200 ms | |
+| Game page controls (Names, Slices) | rise and fade | 600 ms ease after 120 ms | |
+| Trailer | picture, then video fades in | after 1 s, 900 ms | loads only after 200 ms rest |
+| Sound button to slider | 48 to 196 px | 300 ms ease; slider fades 200 ms | |
+| Search, sort, filter: stays / leaves / returns | section 8 | 520 ms / 240 ms / 380 ms after 90 ms | |
+| New game arrives | 60 px up, 85% size | 700 ms spring | |
+| Pop-up (normal mode) | from its button at 20% | in 550 ms spring, out 300 ms ease | |
+| Button pressed | scale .97 | | |
+| Launch | picture 118 to 100%, logo 80 to 100% | 1.1 s ease, leave at 2.2 s | |
+
+**Camera (all scrolling caused by keys or controller).** Critically damped spring: `v += (W*W*(target - pos) - 2*W*v)*dt; pos += v*dt` with W = 11, sub-steps of at most 8 ms. Position and speed **carry over** when the target changes. Margin m = max(0, min(35% of the view, (view - item)/2)); the target moves only when the item is closer than m to an edge; clamp to the ends and zero the speed there. The mouse wheel or a click cancels it. Moving the mouse alone never moves the camera.
+
+## 10. How it works inside
+
+### Finding games
+1. The owner picks game folders once. Steam's library files are read as well.
+2. Look at every exe inside each subfolder. Ignore installers and helpers: names with unins, setup, redist, vcredist, vc_redist, dxsetup, dxwebsetup, dotnet, physx, crash, crs-, prereq, quicksfv, rapidcrc, createdump, language changer, notification_helper, steamshim, cef/webhelper.
+3. Score the rest: name close to the folder name, near the top of the folder, known engine layout. **Never use "the biggest exe"**: in Deltarune and Stardew Valley that is an installer.
+4. Unreal games have a small exe at the top and a big "-Shipping" exe deeper. Use the small one.
+5. One clear winner: Ready. Close scores, two copies, or two games in one folder: Not sure, and ask.
+6. Name: use a Steam id file in the folder if there is one, otherwise clean the folder name (drop versions, "AnkerGames", "Incl.ALL.DLC", dots, "(2)").
+7. Match on Steam only when the cleaned names are equal. Several matches: ask. "OneShot" returned *OneShot: The Pancake Episode* first; the right one is id 420530.
+8. Check folders again at each start and offer new games.
+
+**Test it against the owner's real folders** (`C:\Games`, `D:\Games`, `F:\Games`, 32 subfolders). Special cases:
+| Folder | Expected |
+|---|---|
+| Stardew Valley (D: and F:) | one game, ask which copy |
+| Baldur's Gate 3 | ask: bg3.exe or bg3_dx11.exe |
+| The.Messenger.v2.0.2.4 | two games: The Messenger and The Wandering Village |
+| Factorio | bin\x64\factorio.exe, not Win32 |
+| Elden-Ring-AnkerGames | not sure: eldenring.exe, start_protected_game.exe, and a co-op mod is installed |
+| Riot Games | League of Legends, not sure |
+| Mad Max | AVAMain.exe, whose name does not match |
+| Palworld | the Xbox/PC Game Pass kind (WinGDK) |
+| OneShot | oneshot.exe, right Steam id |
+| Petit Planet | not on Steam: exe icon plus other sources |
+| Minecraft mods, Recomp Library | no exe near the top, ignore |
+
+### Art
+| Kind | Best size found (27 of the owner's games) | Source |
+|---|---|---|
+| Cover | 600x900 for all | Steam; SteamGridDB goes to 660x930 |
+| Background | 3840x1240 for 23, 1920x620 for 4 | Steam |
+| Logo | 1280 wide for 22, small for 1, none for 4 | Steam, then SteamGridDB |
+| Icon | 256x256 for all 18 tried | inside the exe |
+| Trailer | all, up to 1920 wide | Steam |
+
+- **Compare real pixels and pick the best for the job.** The owner warned that SteamGridDB (they have an account) is often poor for full screen backgrounds, so it never wins there just by being present.
+- Steam screenshots are also offered as backgrounds.
+- Never enlarge a picture and call it sharp. When a game opens big, use the background, not the cover.
+- Keep originals on disk. Load smaller copies sized for the screen.
+- No picture anywhere: use the exe icon on the accent color, and let the owner drop in their own.
+
+Addresses that worked on 2026-12-28, none needs a key:
+- Search: `https://store.steampowered.com/api/storesearch/?cc=us&l=en&term=NAME`
+- Art and trailers: `https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=...` with `include_assets`, `include_trailers`, `include_screenshots`
+- Pictures: `https://shared.akamai.steamstatic.com/store_item_assets/` + `asset_url_format` with `library_capsule_2x`, `library_hero_2x`. If missing, try `steam/apps/ID/library_600x900_2x.jpg`, `logo_2x.png`, `logo.png`
+- Trailers: `https://video.akamai.steamstatic.com/store_trailers/` + `cdn_path` (HLS H.264, or DASH)
+- Description: `https://store.steampowered.com/api/appdetails?l=english&appids=ID`. Pictures are AVIF, videos WebM, often MP4 too. Turn it into our own headings, text, lists, pictures and videos. Never run Steam's page code.
+- SteamGridDB: `https://www.steamgriddb.com/api/v2`, needs the user's own key.
+
+IGDB was left out: it needs a secret that cannot safely ship inside a shared app.
+
+### Playing
+1. Launch animation, start the game.
+2. The interface **exits completely**. A tiny watcher without a window stays (proposed).
+3. The watcher counts time while any program from the game's folder is running. This covers games that start a second exe, and Steam games.
+4. When the game ends, the launcher opens again on that game's page.
+5. If nothing starts within 60 seconds, come back and say so.
+
+### Music
+From YouTube (owner), using the separate tool yt-dlp, which the launcher offers to download the first time (never silently). Search with `ytsearchN:`, save audio only, keep one track per game, loop it softly, fade out when a game starts. This breaks YouTube's rules and can stop working, so it stays optional.
+
+### Trailers
+Use the full trailer with sound: `trailers.highlights[].adaptive_trailers` (HLS H.264). The `microtrailer` files are 6 seconds with **no sound**; do not use them. Never start loading a trailer while the player is still moving.
+
+### Data
+In the user's app data folder: one library file (saved safely, one backup), one settings file, folders for art, trailers, music and themes. SteamGridDB key in Windows' credential store. Playnite playtime is copied **once, read only; Playnite is never changed**. Its data is in `%APPDATA%\Playnite\library`.
+
+### When things go wrong
+- Offline: library and Play work, art waits.
+- Drive or folder missing: keep the game, mark it "Can't find it", offer to locate it.
+- Failed download: only that item offers retry.
+- Broken theme: say what is wrong and use Glow.
+
+## 11. Technology
+**Pure Rust with Slint** (owner chose pure Rust; Slint is proposed). Checked: Slint 1.19.1, `slint-interpreter` loads `.slint` files while the app runs, which is what lets other people make themes. Free for desktop apps that say they use Slint, so Settings shows "Made with Slint". Slint has official video and wgpu examples. Controllers: `gilrs`.
+
+**Theme = a folder:** `theme.json` (name, maker, version, modes, how a game opens), `theme.slint` (layout, colors, motion), pictures and fonts.
+- The app gives every theme the same data and actions. Themes only decide look and movement.
+- Glow, Slices and Names load the same way as anyone else's theme, so each is an example to copy.
+- Themes cannot start programs. Refuse files and links outside the theme folder.
+
+Hard parts in Slint. All proven in step 0 except listening to YouTube audio, the hover triangle and streaming a trailer straight from Steam:
+- blur and color boosts: make these pictures once in Rust and save them
+- the lit rim: a prepared blurred cover shown through a ring, with an animated conic gradient
+- the spring curve and gliding lists: may need positions worked out in Rust
+- trailers: decode with Windows' own video decoder (check that it plays Steam's HLS with sound) and hand frames to Slint
+- listening to a YouTube result inside the app: Slint has no web view, so play the audio stream that yt-dlp gives
+- the camera spring and hover triangle are plain Rust; keep them in the app, not in themes
+
+Suggested crates (proposed, check current versions): `slint`, `slint-interpreter`, `gilrs`, `serde`, `serde_json`, `ureq` or `reqwest`, `image`, `windows`, `keyring`. Use git from the first commit.
+
+## 12. Order of work
+**Targets on the owner's PC** (RTX 3060 Ti, 1920x1080, 165 Hz, Windows 11), measured in step 0 on 2026-12-28 with `gameluncher --proof`:
+
+| What | Target | Measured |
+|---|---|---|
+| Late frames during animation | under 1 in 100 | holding a direction: grid 0.2%, light border 0.0%, slices 0.4%; slice opening 1.0%; trailer 0%. Search 1.2%, switching screens 2.1 to 2.7% (see below) |
+| Memory, 50 games open | under 200 MB | 145 to 168 MB (199 for a moment while starting) |
+| Memory, trailer playing | under 300 MB | 234 MB |
+| Memory while playing a game | under 15 MB, processor near 0% | 1.8 MB, empty stand-in; measure again with the real watcher |
+| Opening the launcher | under 1 second | first picture 0.54 s, all covers 0.99 s |
+| Scanning the 32 folders | right exe or "Not sure", never a wrong "Ready" | step 2 |
+
+**Still to smooth out (step 4):** one stutter the first time something is used: first search letter 43 ms, switching screens 33 to 45 ms, first slice opening 20 and 29 ms (the second is the video player starting, make it earlier). Later uses are smooth.
+
+**Slint's accessibility is switched off** (Cargo.toml). With it on, Slint rebuilt its screen reader tree on every movement, 5 to 10 ms each time, whenever any program on the PC asked for it: 20 to 47% late frames. The cost is that screen readers cannot read the launcher.
+
+0. **Proof.** One window, 50 covers, a theme loaded from a file, the full screen light border, the gliding search, holding a direction with the gliding camera, the slice widening, one trailer with sound. Measure every target. **If Slint misses them, stop and talk to the owner.**
+1. App skeleton: window, data folder, settings, single instance, logging.
+2. Scanning, adding, library, search, Steam, drag and drop, first run.
+3. Art and the Edit pop-up.
+4. Glow, then Slices, then Names; full screen; keyboard, mouse and controller.
+5. Play, watcher, playtime, Playnite copy.
+6. Trailers with sound, descriptions, music search, listening and download.
+7. All settings and customization (9b), app behavior (9c).
+8. Theme guide, installer, updates, polish.
+
+Each step ends with something the owner can open and try, committed in git. Compare each screen with its picture in `docs/shots/`, and each movement with the mockup, before calling it done. The mockup is done only when the owner says so: motion is judged by eye, so show it, do not just report numbers.
+
+## 13. Still open
+1. **Which full screen border is the default:** Light until the owner picks. All three are a setting.
+2. The proposed settings and app behavior in 9b and 9c: build, show, let the owner change them.
+3. Ideas not asked for yet, ask before building: Xbox and Riot auto-detection, cloud backup, achievements.
+
+Not tested in the mockup: a real controller. Fake in the mockup: playtimes, scanning, downloads, the Playnite copy, game music playing, dropping files, search in full screen. The yellow buttons are mockup only. Known small flaw to fix in the app: in full screen Slices the button hints can cover the hours label.

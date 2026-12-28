@@ -1,0 +1,37 @@
+[package]
+name = "gameluncher"
+version = "0.1.0"
+edition = "2024"
+description = "A smooth game launcher for Windows"
+
+[dependencies]
+# no "accessibility": Slint then rebuilds its screen reader tree on every movement, 5 to 10 ms, whenever any program asks for it
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "unstable-wgpu-30", "unstable-winit-030"] }
+slint-interpreter = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "internal"] } # internal: swap themes inside one window
+wgpu = { version = "30", default-features = false, features = ["std", "dx12", "wgsl"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+incremental = true
+
+[profile.dist]
+inherits = "release"
+debug = false
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[target.'cfg(windows)'.dependencies.windows]
+# same version as wgpu-hal, whose D3D12 types we share video textures with
+version = "0.62"
+features = [
+  "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D12",
+  "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Media_MediaFoundation", "Win32_Security",
+  "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_Variant",
+  "Win32_UI_Shell_PropertiesSystem",
+]
+
+[target.'cfg(windows)'.dependencies]
+windows-core = "0.62"

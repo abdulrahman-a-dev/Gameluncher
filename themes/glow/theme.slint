@@ -1,0 +1,124 @@
+import "fonts/onest.ttf";
+import { App, Move, Game, Place, Backdrop, Keys, Hint } from "@launcher/app.slint";
+export { App }
+
+component Cover {
+    in property <Game> game;
+    in property <int> index;
+    property <bool> on: App.selected == index;
+    property <int> light: App.lit[0] == index ? 0 : App.lit[1] == index ? 1 : App.lit[2] == index ? 2 : -1;
+    property <bool> lit: light == App.lit-now;
+    property <length> high: self.width * 1.5;
+
+    opacity: game.shown ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: game.shown ? 380ms : 240ms; delay: game.shown ? 90ms : 0ms; easing: game.shown ? Move.ease : ease-in; }
+    transform-scale: game.shown ? 1 : 0.86;
+    animate transform-scale { duration: game.shown ? 380ms : 240ms; delay: game.shown ? 90ms : 0ms; easing: game.shown ? Move.ease : ease-in; }
+
+    if App.full: Image {
+        source: light >= 0 ? game.bloom : @image-url("");
+        width: root.width * 1.6; height: high * 1.4;
+        x: (root.width - self.width) / 2; y: (high - self.height) / 2;
+        opacity: lit ? App.bloom-light : 0;
+        animate opacity { duration: lit ? 0ms : App.fast ? 100ms : 220ms; }
+        transform-scale: 1.055 * App.bloom-size;
+    }
+    grow := Rectangle {
+        y: 0px; height: high;
+        transform-scale: on ? 1.055 : 1;
+        animate transform-scale { duration: App.fast ? 120ms : App.full ? 450ms : 350ms; easing: App.fast ? Move.ease : Move.spring; }
+        if !(App.full && on): Rectangle {
+            border-radius: 12px;
+            background: #000;
+            drop-shadow-color: on ? game.glow.with-alpha(0.5) : #0007;
+            drop-shadow-blur: on ? 50px : 26px;
+            drop-shadow-offset-y: on ? 18px : 10px;
+            animate drop-shadow-color, drop-shadow-blur, drop-shadow-offset-y { duration: App.fast ? 100ms : 300ms; easing: Move.css; }
+        }
+        Rectangle {
+            border-radius: 12px;
+            clip: true;
+            Image { source: game.cover; width: 100%; height: 100%; image-fit: cover; }
+        }
+    }
+    if App.full: Image {
+        source: light >= 0 ? App.rims[light] : @image-url("");
+        x: -App.rim-margin; y: -App.rim-margin;
+        width: root.width + 2 * App.rim-margin; height: high + 2 * App.rim-margin;
+        opacity: lit ? 1 : 0;
+        animate opacity { duration: lit ? 0ms : App.fast ? 100ms : 220ms; }
+        transform-scale: 1.055;
+    }
+    Text {
+        y: high + (App.full ? 26px : 14px);
+        width: 100%;
+        text: game.name; color: #eef0f3; overflow: elide;
+        font-size: App.full ? 19px : 15px; font-weight: 600;
+    }
+    Text {
+        y: high + (App.full ? 52.6px : 35px);
+        width: 100%;
+        text: game.line; color: #a3aab4; overflow: elide;
+        font-size: App.full ? 16px : 13.5px;
+    }
+    TouchArea {
+        y: 0px; height: high;
+        pointer-event(e) => { if e.kind == PointerEventKind.move { App.hover(index); } }
+        clicked => { App.press(index); }
+        scroll-event(e) => { App.wheel(e.delta-y); return EventResult.accept; }
+    }
+}
+
+export component Theme inherits Window {
+    background: #0d0f12;
+    default-font-family: "Onest";
+    default-font-size: 15px;
+    default-font-weight: 500;
+
+    property <int> cols: Math.max(1, Math.floor((self.width - 74px) / 194px));
+    property <length> cover: (self.width - 96px - (cols - 1) * 22px) / cols;
+    property <length> line-step: cover * 1.5 + 83.9px;
+
+    public pure function place(slot: int) -> Place {
+        if App.full {
+            return { x: 64px + slot * 236px, y: root.height - 482px, w: 210px, h: 390px };
+        }
+        return { x: 48px + Math.mod(slot, cols) * (cover + 22px), y: 64px + Math.floor(slot / cols) * line-step, w: cover, h: line-step - 30px };
+    }
+    // for the camera: how long the list is, and in which direction it scrolls
+    public pure function extent() -> Place {
+        if App.full { return { x: 0px, y: 0px, w: 128px + App.count * 236px - 26px, h: 0px }; }
+        return { x: 0px, y: 0px, w: 0px, h: 64px + Math.ceil(App.count / cols) * line-step - 30px + 130px };
+    }
+
+    Backdrop {}
+    Rectangle { background: App.full ? @linear-gradient(180deg, #0d0f1200 20%, #0d0f12e6 72%) : #0d0f12b8; }
+    TouchArea { scroll-event(e) => { App.wheel(e.delta-y); return EventResult.accept; } }
+
+    Rectangle {
+        x: App.full ? -App.camera : 0px;
+        y: App.full ? 0px : -App.camera;
+        for game[i] in App.games: Cover {
+            property <Place> at: place(game.slot);
+            game: game; index: i;
+            x: at.x; y: at.y; width: at.w; height: at.h;
+            animate x, y { duration: App.glide && !game.jump ? 520ms : 0ms; easing: Move.ease; }
+        }
+    }
+
+    if !App.full: Rectangle {
+        y: parent.height - 80px; height: 56px; width: 300px;
+        border-radius: 18px; background: #1b1f25f2;
+        drop-shadow-blur: 40px; drop-shadow-offset-y: 14px; drop-shadow-color: #0009;
+        Rectangle {
+            x: 8px; y: 8px; width: parent.width - 16px; height: 40px; border-radius: 10px; background: #ffffff14;
+            Text { x: 14px; text: App.query == "" ? "Search" : App.query; color: App.query == "" ? #a3aab4 : #eef0f3; }
+        }
+    }
+    if App.full: HorizontalLayout {
+        x: parent.width - self.preferred-width - 48px; y: parent.height - 54px; spacing: 22px; height: 28px; width: self.preferred-width;
+        Hint { letter: "A"; text: "Open"; } Hint { letter: "B"; text: "Back"; } Hint { letter: "Y"; text: "Leave full screen"; }
+    }
+    Keys {}
+}

@@ -1,0 +1,5 @@
+target/
+/data/
+*.log
+# 155 MB of game art and trailers, only for the mockup and the proof
+/mockups/art/

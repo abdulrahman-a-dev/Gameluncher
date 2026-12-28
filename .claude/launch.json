@@ -1,0 +1,1 @@
+{"version":"0.0.1","configurations":[{"name":"mockups","runtimeExecutable":"python","runtimeArgs":["-m","http.server","4173","--bind","127.0.0.1","--directory","mockups"],"port":4173},{"name":"mockups-search","runtimeExecutable":"node","runtimeArgs":["mockups/serve.js"],"port":4174}]}
