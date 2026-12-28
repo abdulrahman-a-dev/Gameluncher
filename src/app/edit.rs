@@ -1,0 +1,218 @@
+//! The pictures of a game: fetched by themselves for new games, and chosen by hand in the Edit pop-up.
+use super::*;
+use crate::{art::{self, Choice, Kind}, net};
+
+struct Pic { choice: Choice, bytes: Option<Vec<u8>>, size: String }
+#[derive(Default)]
+pub struct Editing { id: u32, tab: usize, pics: Vec<Pic>, rows: Rc<VecModel<Value>>, round: u32, matches: Vec<(u32, String)> }
+const TABS: [(&str, Kind); 3] = [("Background", Kind::Back), ("Cover", Kind::Cover), ("Logo", Kind::Logo)];
+
+/// Runs on the window's own thread, after something finished elsewhere.
+pub fn later(f: impl FnOnce(&mut App) + Send + 'static) { let _ = slint::invoke_from_event_loop(move || { app(|a| { f(a); a.inst.window().request_redraw() }); }); }
+
+impl App {
+    pub fn at(&self, id: u32) -> Option<usize> { self.lib.games.iter().position(|g| g.id == id) }
+
+    /// Finds pictures for every game that was never looked up, a few at a time.
+    pub fn fetch_missing(&mut self) {
+        if !self.keep { return }
+        for g in self.lib.games.iter().filter(|g| !g.looked_up).cloned() {
+            if !self.fetching.insert(g.id) { continue }
+            let _ = self.net.send(Box::new(move || {
+                let key = art::grid_key();
+                let f = art::fetch(&g, key.as_deref());
+                later(move |a| a.fetched(g.id, g.steam, f));
+            }));
+        }
+    }
+    fn fetched(&mut self, id: u32, asked: Option<u32>, f: art::Fetched) {
+        self.fetching.remove(&id);
+        let Some(i) = self.at(id) else { return };
+        let g = &mut self.lib.games[i];
+        // the player may have chosen a Steam page in the meantime
+        if g.steam == asked { g.steam = f.steam }
+        g.looked_up = !f.again;
+        let any = !f.got.is_empty();
+        for (k, url) in f.got { g.from.insert(k.into(), url); }
+        if any { self.new_pictures(i) }
+        if self.fetching.is_empty() {
+            self.save();
+            let (none, wait) = (self.lib.games.iter().filter(|g| g.looked_up && !g.from.contains_key("cover")).count(), self.lib.games.iter().any(|g| !g.looked_up));
+            if wait { self.say("Some pictures could not be reached. I will try again next time.") }
+            else if none > 0 { self.say(&format!("No sure match on Steam for {none} game{}. Open Edit on {} to choose.", if none == 1 { "" } else { "s" }, if none == 1 { "it" } else { "them" })) }
+        }
+    }
+    /// The files of game `i` changed: load them again.
+    fn new_pictures(&mut self, i: usize) {
+        for full in [false, true] {
+            self.backs.remove(&(i, full));
+            self.back_order.retain(|k| *k != (i, full));
+            self.asked.retain(|k| *k != (i, full));
+        }
+        self.load_art(i);
+        if i == self.sel { self.back_shown = None; self.back() }
+    }
+
+    // ---- the pop-up
+    pub fn edit(&mut self, at: [f32; 2]) {
+        let Some(g) = self.lib.games.get(self.sel) else { return };
+        (self.edit.id, self.edit.matches) = (g.id, vec![]);
+        self.set("edit-title", Value::String(format!("Edit {}", g.name).into()));
+        let (name, lost) = (g.name.clone(), g.steam.is_none());
+        self.edit_tab(0);
+        self.open_popup("edit", at);
+        if lost { self.find_on_steam(&name) }
+    }
+    pub fn edit_tab(&mut self, tab: usize) {
+        let Some(i) = self.at(self.edit.id) else { return };
+        self.edit.tab = tab.min(TABS.len() - 1);
+        self.edit.round += 1;
+        let (g, k, round) = (self.lib.games[i].clone(), TABS[self.edit.tab].1, self.edit.round);
+        self.edit.pics.clear();
+        self.edit.rows.set_vec(vec![]);
+        // the one in use is there at once, also without internet
+        if let Some(bytes) = self.files(i).path(k).and_then(|p| std::fs::read(p).ok()) {
+            let from = g.from.get(k.name()).cloned().unwrap_or_default();
+            self.edit.pics.push(Pic { choice: Choice { label: if from.is_empty() { "Your picture".into() } else { "In use".into() }, url: from }, bytes: Some(bytes.clone()), size: String::new() });
+            self.edit.rows.push(self.pic_row(0, true));
+            self.show_pic(round, 0, k, bytes);
+        }
+        self.dress_edit();
+        if !self.keep { return }
+        let _ = self.net.send(Box::new(move || {
+            let mut list = match g.steam { Some(id) => art::store(id).map(|v| art::on_steam(id, &v, k)), None => Ok(vec![]) };
+            if let Some(key) = art::grid_key() {
+                match (art::on_grid(&key, g.steam, &g.name, k), &mut list) { (Ok(more), Ok(l)) => l.extend(more), (Ok(more), l) => *l = Ok(more), (Err(e), _) => data::log(&format!("SteamGridDB: {e}")) }
+            }
+            later(move |a| a.edit_list(round, k, list));
+        }));
+    }
+    fn edit_list(&mut self, round: u32, k: Kind, list: Result<Vec<Choice>, net::Error>) {
+        if round != self.edit.round { return }
+        let list = match list { Ok(l) => l, Err(e) => { data::log(&format!("pictures: {e}")); self.set("edit-note", Value::String("Steam cannot be reached right now.".into())); return } };
+        for c in list {
+            if let Some(p) = self.edit.pics.iter_mut().find(|p| p.choice.url == c.url) { p.choice.label = c.label; continue }
+            let n = self.edit.pics.len();
+            let url = c.url.clone();
+            self.edit.pics.push(Pic { choice: c, bytes: None, size: "Loading".into() });
+            self.edit.rows.push(self.pic_row(n, false));
+            let _ = self.net.send(Box::new(move || {
+                let r = net::get(&url, "");
+                later(move |a| {
+                    if round != a.edit.round { return }
+                    match r { Ok(b) => a.show_pic(round, n, k, b), Err(e) => a.pic_failed(n, &e) }
+                });
+            }));
+        }
+        if !self.edit.pics.is_empty() { let row = self.pic_row(0, false); if let Some(Value::Struct(old)) = self.edit.rows.row_data(0) { self.edit.rows.set_row_data(0, keep_image(row, &old)) } }
+        self.dress_edit();
+    }
+    fn pic_failed(&mut self, n: usize, e: &net::Error) {
+        // Steam has no such picture: nothing to show. Out of reach: say so, a click tries again
+        self.edit.pics[n].size = if *e == net::Error::Missing { String::new() } else { "Click to try again".into() };
+        let row = self.pic_row(n, false);
+        self.edit.rows.set_row_data(n, row);
+        self.dress_edit();
+    }
+    /// Makes a small copy for the pop-up in the background.
+    fn show_pic(&mut self, round: u32, n: usize, k: Kind, bytes: Vec<u8>) {
+        let (d, q) = (self.g.device.clone(), self.g.queue.clone());
+        let _ = self.work.send(Box::new(move || {
+            let small = art::size(&bytes).zip(image::load_from_memory(&bytes).ok()).map(|(z, p)| {
+                let p = p.into_rgba8();
+                (z, gfx::upload(&d, &q, if k == Kind::Back { gfx::fill(&p, 584, 316) } else { gfx::inside(&p, 584, 316) }))
+            });
+            later(move |a| {
+                if round != a.edit.round { return }
+                match small {
+                    Some(((w, h), t)) => {
+                        (a.edit.pics[n].size, a.edit.pics[n].bytes) = (format!("{w} × {h}"), Some(bytes));
+                        let mut row = a.pic_row(n, false);
+                        if let Value::Struct(s) = &mut row { s.set_field("picture".into(), img(&t)) }
+                        a.edit.rows.set_row_data(n, row);
+                    }
+                    None => a.pic_failed(n, &net::Error::Missing),
+                }
+                a.dress_edit();
+            });
+        }));
+    }
+    fn pic_row(&self, n: usize, chosen: bool) -> Value {
+        let p = &self.edit.pics[n];
+        let used = self.at(self.edit.id).and_then(|i| self.lib.games[i].from.get(TABS[self.edit.tab].1.name()));
+        Value::Struct(Struct::from_iter([
+            ("picture".into(), Value::Image(Default::default())), ("label".into(), Value::String(p.choice.label.as_str().into())), ("size".into(), Value::String(p.size.as_str().into())),
+            ("chosen".into(), Value::Bool(chosen || used.map_or(n == 0 && p.choice.url.is_empty(), |u| *u == p.choice.url))),
+            ("gone".into(), Value::Bool(p.bytes.is_none() && p.size.is_empty())),
+        ]))
+    }
+    pub fn choose_pic(&mut self, n: usize) {
+        let Some(p) = self.edit.pics.get(n) else { return };
+        let (url, k) = (p.choice.url.clone(), TABS[self.edit.tab].1);
+        let Some(bytes) = p.bytes.clone() else {
+            if !p.size.is_empty() && p.size != "Loading" { self.edit_tab(self.edit.tab) }
+            return
+        };
+        self.use_picture(k, &bytes, url);
+        for m in 0..self.edit.rows.row_count() { if let Some(Value::Struct(old)) = self.edit.rows.row_data(m) { let row = self.pic_row(m, false); self.edit.rows.set_row_data(m, keep_image(row, &old)) } }
+    }
+    fn use_picture(&mut self, k: Kind, bytes: &[u8], url: String) {
+        let Some(i) = self.at(self.edit.id) else { return };
+        if let Err(e) = self.files(i).put(k, bytes) { return self.say(&format!("That did not work: {e}")) }
+        self.lib.games[i].from.insert(k.name().into(), url);
+        self.new_pictures(i);
+        self.save();
+    }
+    /// A picture of the player's own, from the file window or dropped on the pop-up.
+    pub fn own_picture(&mut self, p: PathBuf) {
+        match std::fs::read(&p) {
+            Ok(b) => { self.use_picture(TABS[self.edit.tab].1, &b, String::new()); self.edit_tab(self.edit.tab) }
+            Err(e) => self.say(&format!("{} cannot be read: {e}", p.display())),
+        }
+    }
+
+    // ---- which game this is on Steam
+    pub fn find_on_steam(&mut self, words: &str) {
+        let name = self.at(self.edit.id).map_or(String::new(), |i| self.lib.games[i].name.clone());
+        let words = if words.trim().is_empty() { &name } else { words };
+        self.set("steam-words", Value::String(words.into()));
+        self.set("steam-open", Value::Bool(true));
+        let (words, id) = (words.to_string(), self.edit.id);
+        let _ = self.net.send(Box::new(move || {
+            let r = art::search(&words);
+            later(move |a| {
+                if a.edit.id != id { return }
+                match r { Ok(m) => a.edit.matches = m.into_iter().take(8).collect(), Err(e) => a.say(&format!("Steam cannot be reached: {e}")) }
+                a.dress_edit();
+            });
+        }));
+    }
+    pub fn choose_steam(&mut self, n: usize) {
+        let (Some(i), Some((id, _))) = (self.at(self.edit.id), self.edit.matches.get(n).cloned()) else { return };
+        let files = self.files(i);
+        let g = &mut self.lib.games[i];
+        (g.steam, g.looked_up) = (Some(id), false);
+        // pictures of the wrong game go, the player's own stay
+        for (_, k) in TABS { if g.from.get(k.name()).is_some_and(|u| !u.is_empty()) { g.from.remove(k.name()); if let Some(p) = files.path(k) { let _ = std::fs::remove_file(p); } } }
+        self.edit.matches.clear();
+        self.set("steam-open", Value::Bool(false));
+        self.new_pictures(i);
+        self.fetch_missing();
+        self.edit_tab(self.edit.tab);
+        self.save();
+    }
+
+    pub fn dress_edit(&self) {
+        self.set("pics", Value::Model(ModelRc::from(self.edit.rows.clone())));
+        self.set("edit-tab", num(self.edit.tab as f32));
+        self.set("edit-note", Value::String("The size under each picture is its real size.".into()));
+        self.set("steam-matches", add::texts(self.edit.matches.iter().map(|m| m.1.clone())));
+        let page = self.at(self.edit.id).and_then(|i| self.lib.games[i].steam).map_or("Not matched with a game on Steam".into(), |id| format!("Steam game {id}"));
+        self.set("steam-page", Value::String(page.into()));
+    }
+}
+/// The same row with the picture it already had.
+fn keep_image(mut row: Value, old: &Struct) -> Value {
+    if let (Value::Struct(s), Some(p)) = (&mut row, old.get_field("picture")) { s.set_field("picture".into(), p.clone()) }
+    row
+}

@@ -227,6 +227,7 @@ Closing plays the same thing backwards in 560 ms, ending on the same slice.
   - Added while building (proposed): pointing at "Ready" or "Not sure" shows **Leave out**, and a game left out is not offered again. The bottom of the pop-up, always in view, holds the game folders (click to take one off), folders found on this PC to add with one click, and "Choose a folder". The Add games button in the bar shows how many new games wait.
   - Dropping an exe, shortcut, Steam shortcut or game folder adds it at once and selects it; an unsure one opens the pop-up; a folder with several games in it becomes a game folder. A short message says what happened.
 - **Edit** (owner; it replaces "Change art") is one pop-up titled "Edit <game>" with tabs **Background, Cover, Logo, Music**. Art tabs show the **real pixel size** under each picture; the chosen one has an accent outline.
+  - Added while building (proposed): "Choose your own" or a dropped picture; and at the bottom of the pop-up "Which game is this on Steam?", for games without a sure match or with a wrong one.
 - **Music tab:** a search box already filled with "<name> soundtrack" that searches on opening; typing anything else works too. Results show picture, title, channel, length and views, everything YouTube returns. **Listen** plays one inside the pop-up (the trailer pauses; closing stops it). **Download** saves that one as the game's music, and the pop-up shows which is chosen.
 - In the mockup the search is real and the download is faked. The app uses yt-dlp for search and download, and plays the audio itself.
 - **Launch:**
@@ -325,7 +326,7 @@ ease = cubic-bezier(.2,.9,.25,1). spring and widen are defined in section 3. "Fa
 4. Unreal games have a small exe at the top and a big "-Shipping" exe deeper. Use the small one.
 5. One clear winner: Ready. Close scores, two copies, or two games in one folder: Not sure, and ask.
 6. Name: use a Steam id file in the folder if there is one, otherwise clean the folder name (drop versions, "AnkerGames", "Incl.ALL.DLC", dots, "(2)").
-7. Match on Steam only when the cleaned names are equal. Several matches: ask. "OneShot" returned *OneShot: The Pancake Episode* first; the right one is id 420530.
+7. Match on Steam only when the cleaned names are equal; the exact spelling wins ("OneShot" before "One Shot"). Several matches: ask. An id found in the folder that Steam does not know is made up: match by name instead (Fae Farm). "OneShot" returned *OneShot: The Pancake Episode* first; the right one is id 420530.
 8. Check folders again at each start and offer new games.
 
 **Test it against the owner's real folders** (`C:\Games`, `D:\Games`, `F:\Games`, 32 subfolders). Special cases:
@@ -427,7 +428,7 @@ Suggested crates (proposed, check current versions): `slint`, `slint-interpreter
 0. **Proof (done 2026-12-28, passed).** One window, 50 covers, a theme loaded from a file, the full screen light border, the gliding search, holding a direction with the gliding camera, the slice widening, one trailer with sound. Measure every target. **If Slint misses them, stop and talk to the owner.**
 1. App skeleton: window, data folder, settings, single instance, logging. (done 2026-12-28; data is in `%APPDATA%\Gameluncher`, or the folder in `GAMELUNCHER_DATA`)
 2. Scanning, adding, library, search, Steam, drag and drop, first run. (done 2026-12-28; the owner's folders give 30 games, 4 of them "Not sure", plus 10 from Steam)
-3. Art and the Edit pop-up.
+3. Art and the Edit pop-up. (done 2026-12-28, 38 of the owner's 40 games matched by themselves; the Music tab comes with step 6, the Game tab with step 7. SteamGridDB is written but not tested: it needs the owner's key)
 4. Glow, then Slices, then Names; full screen; keyboard, mouse and controller.
 5. Play, watcher, playtime, Playnite copy.
 6. Trailers with sound, descriptions, music search, listening and download.

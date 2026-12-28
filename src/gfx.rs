@@ -142,12 +142,27 @@ pub fn plain(name: &str) -> RgbaImage {
     RgbaImage::from_fn(60, 90, |_, y| { let c = hsl(h as f32, 0.35, 0.30 - 0.16 * y as f32 / 90.); image::Rgba([(c[0] * 255.) as u8, (c[1] * 255.) as u8, (c[2] * 255.) as u8, 255]) })
 }
 
+/// A cover for a game that has only an icon: the icon, never enlarged, on its own color.
+pub fn icon_cover(icon: &RgbaImage) -> RgbaImage {
+    let seen = RgbaImage::from_fn(icon.width(), icon.height(), |x, y| { let p = *icon.get_pixel(x, y); if p[3] > 128 { p } else { image::Rgba([0, 0, 0, 255]) } });
+    let h = hue(&seen);
+    let mut p = RgbaImage::from_fn(600, 900, |_, y| { let c = hsl(h, 0.45, 0.34 - 0.2 * y as f32 / 900.); image::Rgba([(c[0] * 255.) as u8, (c[1] * 255.) as u8, (c[2] * 255.) as u8, 255]) });
+    imageops::overlay(&mut p, icon, (600 - icon.width() as i64) / 2, (900 - icon.height() as i64) / 2);
+    p
+}
+
 /// Like CSS `object-fit: cover`.
 pub fn fill(p: &RgbaImage, w: u32, h: u32) -> RgbaImage {
     let k = (p.width() as f32 / w as f32).min(p.height() as f32 / h as f32);
     let (cw, ch) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
     let part = imageops::crop_imm(p, (p.width() - cw) / 2, (p.height() - ch) / 2, cw, ch);
     imageops::resize(&*part, w, h, FilterType::Triangle)
+}
+
+/// Like CSS `object-fit: contain`, never larger than it is.
+pub fn inside(p: &RgbaImage, w: u32, h: u32) -> RgbaImage {
+    let k = (w as f32 / p.width() as f32).min(h as f32 / p.height() as f32).min(1.);
+    imageops::resize(p, ((p.width() as f32 * k) as u32).max(1), ((p.height() as f32 * k) as u32).max(1), FilterType::Triangle)
 }
 
 fn tint(p: &mut RgbaImage, saturate: f32, brightness: f32) {

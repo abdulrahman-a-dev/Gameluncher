@@ -117,7 +117,7 @@ pub fn sample() -> Library {
     const GAMES: [(u32, &str, u64, i64); 18] = [(3489700, "Stellar Blade", 31, 0), (1245620, "Elden Ring", 118, 1), (1621690, "Core Keeper", 46, 2), (764790, "The Messenger", 9, 4), (2322010, "God of War Ragnarök", 27, 7), (1671210, "Deltarune", 14, 8), (1657630, "Slime Rancher 2", 22, 14), (368340, "CrossCode", 38, 21), (108600, "Project Zomboid", 64, 30), (2420110, "Horizon Forbidden West", 17, 31), (606160, "Routine", 5, 60), (1227690, "Severed Steel", 7, 61), (1478500, "Big Walk", 3, 90), (1086940, "Baldur's Gate 3", 1, 370), (413150, "Stardew Valley", 80, 371), (2161700, "Persona 3 Reload", 12, 372), (1623730, "Palworld", 6, 373), (234140, "Mad Max", 2, 374)];
     let games = (0..50).map(|i| {
         let (id, name, h, days) = GAMES[i % 18];
-        library::Game { steam: Some(id), name: if i < 18 { name.into() } else { format!("{name} {}", i / 18 + 1) }, seconds: h * 3600, played: data::now() - days * 86400 - (i / 18) as i64 * 400 * 86400, ..Default::default() }
+        library::Game { id: i as u32 + 1, steam: Some(id), name: if i < 18 { name.into() } else { format!("{name} {}", i / 18 + 1) }, seconds: h * 3600, played: data::now() - days * 86400 - (i / 18) as i64 * 400 * 86400, ..Default::default() }
     }).collect();
     let mut l = Library::default();
     l.games = games;

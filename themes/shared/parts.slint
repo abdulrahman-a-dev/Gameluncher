@@ -1,5 +1,5 @@
 // The bar, buttons and pop-ups. A theme sets its own colors and corners in `Look` and places these where it wants.
-import { App, Move, Find } from "app.slint";
+import { App, Move, Find, Pic } from "app.slint";
 
 export global Look {
     in-out property <color> back: #0d0f12;
@@ -174,6 +174,92 @@ component AddFoot inherits VerticalLayout {
     }
 }
 
+export component Field inherits Rectangle {
+    in property <string> text;
+    in property <string> hint;
+    callback accepted(string);
+    height: App.full ? 54px : 40px; horizontal-stretch: 1; min-width: 160px;
+    border-radius: Look.corner; background: Look.fill;
+    clip: true;
+    changed text => { words.text = text; }
+    init => { words.text = text; }
+    if words.text == "": Text { x: 14px; text: hint; color: Look.quiet; font-size: App.full ? 19px : 15px; }
+    words := TextInput {
+        x: 14px; width: parent.width - 28px; vertical-alignment: center;
+        color: Look.ink; font-size: App.full ? 19px : 15px; selection-background-color: Look.accent; selection-foreground-color: Look.on-accent;
+        accepted => { root.accepted(self.text); }
+        key-pressed(e) => { if e.text == Key.Escape { App.action("close", 0px, 0px); return EventResult.accept; } return EventResult.reject; }
+    }
+    public function value() -> string { return words.text; }
+}
+
+component PicCell inherits Rectangle {
+    in property <Pic> pic;
+    in property <bool> whole;
+    callback clicked;
+    opacity: pic.gone ? 0.35 : 1;
+    if pic.chosen: Rectangle { x: -6px; y: -6px; width: parent.width + 12px; height: 170px; border-radius: 16px; border-width: 3px; border-color: Look.accent; }
+    Rectangle {
+        y: 0px; height: 158px; border-radius: 10px; clip: true; background: whole ? #33393f : touch.has-hover ? Look.fill-over : Look.fill;
+        Image {
+            x: whole ? 8px : 0px; y: self.x; width: parent.width - 2 * self.x; height: parent.height - 2 * self.y;
+            source: pic.picture; image-fit: whole ? contain : cover;
+            opacity: self.source.width > 0 ? 1 : 0; animate opacity { duration: 250ms; easing: Move.ease; }
+        }
+    }
+    Text { y: 167px; x: 0px; width: 100%; text: pic.label; color: Look.ink; overflow: elide; }
+    Text { y: 188px; x: 0px; text: pic.gone ? "Not available" : pic.size; color: Look.quiet; font-size: 12.5px; }
+    touch := TouchArea { enabled: !pic.gone; mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+component EditGame inherits VerticalLayout {
+    in property <length> room;
+    property <int> cols: Math.max(1, Math.floor((room + 16px) / 266px));
+    property <length> cell: (room - (cols - 1) * 16px) / cols;
+    Text { text: App.edit-title; font-size: App.full ? 32px : 26px; font-weight: 700; letter-spacing: -0.26px; color: Look.ink; overflow: elide; }
+    Text { text: App.edit-note; color: Look.quiet; wrap: word-wrap; }
+    Rectangle { height: 22px; }
+    HorizontalLayout {
+        alignment: start; spacing: 8px;
+        for name[i] in ["Background", "Cover", "Logo"]: Btn { text: name; on: App.edit-tab == i; clicked => { App.edit-tab-to(i); } }
+    }
+    Rectangle { height: 20px; }
+    Rectangle {
+        height: Math.ceil((App.pics.length + 1) / cols) * 224px;
+        for pic[i] in App.pics: PicCell {
+            x: Math.mod(i, cols) * (cell + 16px); y: Math.floor(i / cols) * 224px; width: cell; height: 208px;
+            pic: pic; whole: App.edit-tab > 0;
+            clicked => { App.choose-pic(i); }
+        }
+        Rectangle {
+            property <int> i: App.pics.length;
+            x: Math.mod(i, cols) * (cell + 16px); y: Math.floor(i / cols) * 224px; width: cell; height: 158px;
+            border-radius: 10px; border-width: 1.5px; border-color: Look.line; background: own.has-hover ? Look.fill : transparent;
+            animate background { duration: 150ms; }
+            VerticalLayout {
+                alignment: center;
+                Text { text: "Choose your own"; color: Look.ink; horizontal-alignment: center; }
+                Text { text: "or drop a picture here"; color: Look.quiet; font-size: 13.5px; horizontal-alignment: center; }
+            }
+            own := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.action("own-picture", 0px, 0px); } }
+        }
+    }
+}
+component EditFoot inherits VerticalLayout {
+    padding-top: 16px; spacing: 10px;
+    HorizontalLayout {
+        spacing: 12px;
+        Text { text: App.steam-open ? "Which game is this on Steam?" : App.steam-page; color: Look.quiet; vertical-alignment: center; }
+        if App.steam-open: find := Field { text: App.steam-words; hint: "Name on Steam"; accepted(t) => { App.find-on-steam(t); } }
+        if !App.steam-open: Rectangle { horizontal-stretch: 1; }
+        if !App.steam-open: Btn { text: "Wrong game?"; clicked => { App.find-on-steam(""); } }
+    }
+    if App.steam-open && App.steam-matches.length > 0: FlexboxLayout {
+        spacing: 8px;
+        for name[i] in App.steam-matches: Btn { text: name; clicked => { App.choose-steam(i); } }
+    }
+}
+
 // covers the whole window: darkens it and holds the open pop-up
 export component Popups inherits Rectangle {
     property <bool> on: App.popup-on;
@@ -187,7 +273,7 @@ export component Popups inherits Rectangle {
     panel := Rectangle {
         property <length> pad-x: App.full ? 64px : 36px;
         property <length> pad-y: App.full ? 44px : 32px;
-        property <bool> foot-on: App.popup == "add";
+        property <bool> foot-on: App.popup == "add" || App.popup == "edit";
         width: App.full ? root.width : Math.min(980px, root.width * 0.92);
         height: Math.min(inside.preferred-height + foot.preferred-height, root.height * (App.full ? 0.88 : 0.9));
         x: (root.width - self.width) / 2 + (App.full ? 0px : (App.popup-x - root.width / 2) * (1 - t));
@@ -206,12 +292,14 @@ export component Popups inherits Rectangle {
                 width: panel.width;
                 padding-left: panel.pad-x; padding-right: panel.pad-x; padding-top: panel.pad-y; padding-bottom: panel.foot-on ? 0px : panel.pad-y;
                 if App.popup == "add" && shade > 0: AddGames {}
+                if App.popup == "edit" && shade > 0: EditGame { room: panel.width - 2 * panel.pad-x; }
             }
         }
         foot := VerticalLayout {
             y: parent.height - self.height; width: panel.width; height: self.preferred-height;
             padding-left: panel.pad-x; padding-right: panel.pad-x; padding-bottom: panel.foot-on ? panel.pad-y : 0px;
-            if panel.foot-on && shade > 0: AddFoot {}
+            if App.popup == "add" && shade > 0: AddFoot {}
+            if App.popup == "edit" && shade > 0: EditFoot {}
         }
         Rectangle {
             x: parent.width - 56px; y: 16px; width: 40px; height: 40px; border-radius: 20px;

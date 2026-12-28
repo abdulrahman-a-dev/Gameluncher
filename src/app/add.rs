@@ -10,7 +10,7 @@ const OUT: i32 = -2;
 #[derive(Default)]
 pub struct Adding { busy: u32, found: Vec<(Found, i32)>, rows: Rc<VecModel<Value>>, likely: Vec<PathBuf> }
 
-fn texts(v: impl IntoIterator<Item = String>) -> Value { Value::Model(ModelRc::new(VecModel::from(v.into_iter().map(|s| Value::String(s.into())).collect::<Vec<_>>()))) }
+pub fn texts(v: impl IntoIterator<Item = String>) -> Value { Value::Model(ModelRc::new(VecModel::from(v.into_iter().map(|s| Value::String(s.into())).collect::<Vec<_>>()))) }
 fn count(n: usize) -> String { ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"].get(n).map_or(n.to_string(), |w| w.to_string()) }
 
 /// How to ask about a game: the question, and a short name for every answer.
@@ -40,8 +40,10 @@ impl App {
     pub fn close_popup(&mut self) {
         self.popup_on = false;
         self.set("popup-on", Value::Bool(false));
+        self.closed();
         self.inst.window().request_redraw();
     }
+    fn closed(&mut self) { if self.popup == "edit" { self.edit = Default::default(); } }
     /// A short message above the bar, gone by itself.
     pub fn say(&mut self, text: &str) {
         self.set("notice", Value::String(text.into()));
@@ -59,7 +61,9 @@ impl App {
             "add" => { self.look_for_games(); self.open_popup("add", at) }
             "close" => self.close_popup(),
             "add-all" => self.add_all(),
-            "folder" => self.choose_folder(),
+            "folder" => self.choose_path(true, |a, p| a.folder(p, true)),
+            "edit" => self.edit(at),
+            "own-picture" => self.choose_path(false, |a, p| a.own_picture(p)),
             "settings" => self.say("Settings are not built yet"),
             _ => {}
         }
@@ -133,10 +137,11 @@ impl App {
         self.following = true;
         self.dress_add();
         self.save();
+        self.fetch_missing();
     }
 
-    /// The window that lets the player pick a folder is Windows' own. It runs beside ours, so ours keeps moving.
-    fn choose_folder(&mut self) {
+    /// Windows' own window to choose a file or folder. It runs beside ours, so ours keeps moving.
+    pub fn choose_path(&self, folder: bool, then: fn(&mut App, PathBuf)) {
         use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
         let owner = self.inst.window().with_winit_window(|w| match w.window_handle().map(|h| h.as_raw()) { Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(), _ => 0 }).unwrap_or(0);
         std::thread::spawn(move || {
@@ -144,7 +149,7 @@ impl App {
             let chosen = unsafe { (|| {
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
                 let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-                d.SetOptions(d.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+                d.SetOptions(d.GetOptions()? | FOS_FORCEFILESYSTEM | if folder { FOS_PICKFOLDERS } else { FOS_FILEMUSTEXIST })?;
                 d.Show(Some(HWND(owner as _)))?;
                 let name = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
                 let p = PathBuf::from(name.to_string()?);
@@ -152,7 +157,7 @@ impl App {
                 windows::core::Result::Ok(p)
             })() };
             // an error here is the Cancel button
-            if let Ok(p) = chosen { let _ = slint::invoke_from_event_loop(move || { app(|a| a.folder(p, true)); }); }
+            if let Ok(p) = chosen { edit::later(move |a| then(a, p)) }
         });
     }
     /// Adds a game folder, or takes it off the list. Games already in the library stay.
@@ -171,6 +176,9 @@ impl App {
     fn suggestions(&self) -> Vec<PathBuf> { self.add.likely.iter().filter(|p| !self.lib.folders.contains(p)).cloned().collect() }
 
     pub fn dropped(&mut self, p: PathBuf) {
+        if p.extension().is_some_and(|e| ["jpg", "jpeg", "png", "webp"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
+            return if self.popup_on && self.popup == "edit" { self.own_picture(p) } else { self.say("Open Edit on a game first, then drop the picture there") };
+        }
         self.say("Looking at it…");
         std::thread::spawn(move || {
             let got = scan::dropped(&p);

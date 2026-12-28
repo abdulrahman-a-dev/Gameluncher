@@ -1,7 +1,7 @@
 //! The player's games: what is remembered about each, and which are shown in which order.
 use crate::scan::{Found, norm};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::{collections::BTreeMap, path::{Path, PathBuf}};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
@@ -20,6 +20,10 @@ pub struct Game {
     pub added: i64,
     pub favorite: bool,
     pub hidden: bool,
+    /// Pictures were looked for, and everything that exists was reached.
+    pub looked_up: bool,
+    /// Where each picture came from; empty for the player's own file.
+    pub from: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]

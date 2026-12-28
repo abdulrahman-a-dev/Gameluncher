@@ -27,6 +27,9 @@ export struct Find {
     answer: int,        // -1 not answered, -2 leave this one out
 }
 
+// one picture in the Edit pop-up
+export struct Pic { picture: image, label: string, size: string, chosen: bool, gone: bool }
+
 export struct Place { x: length, y: length, w: length, h: length }
 export struct Slice { x: length, w: length }
 
@@ -83,6 +86,20 @@ export global App {
     in property <[string]> folders;
     in property <[string]> likely;       // folders to suggest
 
+    // Edit
+    in property <string> edit-title;
+    in property <string> edit-note;
+    in property <int> edit-tab;          // 0 background, 1 cover, 2 logo
+    in property <[Pic]> pics;
+    in property <string> steam-page;
+    in property <bool> steam-open;       // looking for the right game on Steam
+    in property <string> steam-words;
+    in property <[string]> steam-matches;
+    callback edit-tab-to(int);
+    callback choose-pic(int);
+    callback choose-steam(int);
+    callback find-on-steam(string);
+
     callback action(string, length, length);
     callback sort-by(int);
     callback pick(int, int);             // row, answer
@@ -119,6 +136,9 @@ export component Backdrop inherits Rectangle {
 
 export component Keys inherits FocusScope {
     init => { self.focus(); }
+    // a text field in a pop-up may have taken the keyboard
+    property <bool> busy: App.popup-on;
+    changed busy => { if !busy { self.focus(); } }
     key-pressed(e) => { return App.key(e.text, e.repeat) ? EventResult.accept : EventResult.reject; }
     key-released(e) => { App.key-up(e.text); return EventResult.accept; }
 }

@@ -34,7 +34,10 @@ impl Exe {
     }
 }
 
-pub fn norm(s: &str) -> String { s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect() }
+/// Only what counts when comparing names: letters and digits, without accents.
+pub fn norm(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).map(|c| match c { 'à'..='å' => 'a', 'è'..='ë' => 'e', 'ì'..='ï' => 'i', 'ò'..='ö' | 'ø' | 'ō' => 'o', 'ù'..='ü' | 'ū' => 'u', 'ñ' => 'n', 'ç' => 'c', c => c }).collect()
+}
 
 /// How well a file name fits a game name, 0 to 10. "GoWR" fits "God of War Ragnarok" by its initials.
 fn fits(stem: &str, name: &str) -> i32 {

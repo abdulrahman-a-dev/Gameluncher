@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app;
+mod art;
 mod data;
 mod gfx;
 mod library;
 mod motion;
+mod net;
 mod scan;
 mod video;
 
