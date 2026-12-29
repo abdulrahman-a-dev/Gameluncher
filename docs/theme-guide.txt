@@ -4,6 +4,12 @@ A theme decides how the launcher looks and moves. The launcher does the rest: fi
 playing, search, keyboard and controller. A theme cannot start programs or read anything outside its folder.
 
 
+WITH AN AI
+
+Attach "Give this to your AI.txt" and say what look you want. Put the two files it gives you in a folder,
+then Settings > Themes > "From a folder". The folder "Plain" is a small theme that already works.
+
+
 THE QUICK WAY
 
 1. Settings > Themes > "Make a copy" on the theme that is closest to what you want. Its folder opens.

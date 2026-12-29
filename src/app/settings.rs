@@ -186,7 +186,7 @@ impl App {
             0 => a.choose_path(false, |a, p| a.add_theme(p)), 1 => a.choose_path(true, |a, p| a.add_theme(p)),
             2 => { let d = data::dir().join("themes"); let _ = std::fs::create_dir_all(&d); shell::open(&d) }
             3 => a.reload_themes(),
-            _ => shell::open(&root().join("docs/theme-guide.txt")),
+            _ => { let d = data::dir().join("make-a-theme"); match super::themes::kit(&d) { Ok(()) => shell::open(&d), Err(e) => a.say(&format!("It could not be made: {e}")) } }
         }).wide()];
         for (key, t) in &self.themes {
             let modes: Vec<bool> = [(false, t.info.normal.is_some()), (true, t.info.full.is_some())].into_iter().filter(|m| m.1 && t.wrong.is_empty()).map(|m| m.0).collect();

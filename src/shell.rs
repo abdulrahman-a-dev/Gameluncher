@@ -4,7 +4,12 @@ use std::{path::{Path, PathBuf}, sync::{LazyLock, Mutex}};
 use windows::{Win32::{Foundation::*, Media::Audio::*, System::{Com::{StructuredStorage::PROPVARIANT, *}, LibraryLoader::GetModuleHandleW, Registry::*, Threading::*}, UI::{Shell::{Common::*, PropertiesSystem::*, *}, WindowsAndMessaging::*}}, core::{BOOL, HSTRING, Interface, PCWSTR, w}};
 
 /// Shows a folder or file in Windows' own programs.
-pub fn open(p: &Path) { if let Err(e) = std::process::Command::new("explorer.exe").arg(p).spawn() { data::log(&format!("{} was not opened: {e}", p.display())) } }
+/// Explorer shows Documents instead when a path has a "/" in it.
+fn native(p: &Path) -> std::path::PathBuf { p.components().collect() }
+#[test]
+fn explorer_gets_backslashes() { assert_eq!(native(Path::new(r"C:\a\docs/x.txt")).to_str(), Some(r"C:\a\docs\x.txt")) }
+
+pub fn open(p: &Path) { if let Err(e) = std::process::Command::new("explorer.exe").arg(native(p)).spawn() { data::log(&format!("{} was not opened: {e}", p.display())) } }
 
 /// Is Windows set to show no animations?
 pub fn calm() -> bool {

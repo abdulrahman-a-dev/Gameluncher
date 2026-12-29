@@ -250,7 +250,7 @@ One pop-up like today's, with sections down the left side. Every change shows at
 | Controls | change keys and controller buttons; button icons: automatic, Xbox, PlayStation; repeat delay (380 ms) and speed (90 ms); vibration (off) |
 | Backup | see section 10, Backups |
 | App | start with Windows (off); start in full screen (off); open in full screen when a controller is pressed (off); tray icon (off); what happens while a game runs (close, owner) ; data folder; back up and restore the library; check for updates; about, "Made with Slint", licenses |
-| Themes | list of installed themes with preview; add from a zip or folder; open themes folder; reload |
+| Themes | list of installed themes with preview; add from a zip or folder; open themes folder; reload; "How to make one" opens a folder holding one file to give an AI (guide and the launcher's theme files) and a starter theme |
 
 Added while building (proposed): Settings also has "Speed of movements" 50 to 150%, "Scrolling" Soft, Normal or Quick, the light that crosses the cover (**off**: in the mockup the cover hides it, so off is what the mockup shows), and which source comes first for covers, backgrounds and logos once a SteamGridDB key is there. "Back up" makes one zip without trailers and prepared copies; "Restore" puts what it replaces into the folder `replaced`. Answers that delete something are asked twice ("Really?").
 
@@ -473,7 +473,7 @@ Suggested crates (proposed, check current versions): `slint`, `slint-interpreter
 5. Play, watcher, playtime, Playnite copy. (built 2026-12-28; the Playnite reader found 30 games in a copy of the owner's library, 21 with hours. Playnite must be closed while its hours are copied)
 6. Trailers with sound, descriptions, music search, listening and download. (built 2026-12-28; **yt-dlp itself is not tested**: it is not on the owner's PC, a stand-in answered instead)
 7. All settings and customization (9b), app behavior (9c). (built 2026-12-28; **not tested by hand yet**: a real controller with vibration and changed buttons, the tray icon, starting with Windows. All text is still in the code where it is used, not in one place for translation)
-8. Theme guide, installer, updates, polish. (built 2026-12-28: `docs/theme-guide.txt`, whose example a test loads; `release.ps1`; install, update over a running launcher and removal tested in a throwaway folder. Open: a GitHub repository for updates, the Slint license question in section 11, and downloading a real update, which needs a release)
+8. Theme guide, installer, updates, polish. (built 2026-12-28: `docs/theme-guide.txt`, whose example a test loads as the starter theme; `release.ps1`; install, update over a running launcher and removal tested in a throwaway folder. Open: a GitHub repository for updates, the Slint license question in section 11, and downloading a real update, which needs a release)
 
 Each step ends with something the owner can open and try, committed in git. Compare each screen with its picture in `docs/shots/`, and each movement with the mockup, before calling it done. The mockup is done only when the owner says so: motion is judged by eye, so show it, do not just report numbers.
 

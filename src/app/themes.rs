@@ -161,20 +161,33 @@ impl App {
     }
 }
 
+/// What "How to make one" puts in `to`: one file that tells an AI everything, and a small theme that works.
+pub fn kit(to: &Path) -> std::io::Result<()> {
+    let read = |p: &str| std::fs::read_to_string(root().join(p)).map(|s| s.replace("\r\n", "\n"));
+    let guide = read("docs/theme-guide.txt")?;
+    let mut all = format!("Make me a new theme for Gameluncher. Give me theme.json and theme.slint, complete.\nThe look I want: (write it here)\n\n{guide}");
+    for f in ["app", "parts", "page"] { all += &format!("\n\n===== \"@launcher/{f}.slint\", ready to import =====\n{}", read(&format!("themes/shared/{f}.slint"))?) }
+    let d = to.join("Plain");
+    std::fs::create_dir_all(&d)?;
+    std::fs::write(to.join("Give this to your AI.txt"), all)?;
+    for f in ["theme.json", "theme.slint"] {
+        let part = guide.split(&format!("----- {f} -----\n")).nth(1).and_then(|s| s.split("\n----- end -----").next());
+        std::fs::write(d.join(f), part.ok_or(std::io::ErrorKind::InvalidData)?)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn every_theme_loads() { for (n, t) in all() { if let Err(e) = load(&t.dir) { panic!("{n}:\n{e}") } } }
-    /// The guide's example is what people copy first, so it has to work.
+    /// The starter is what people copy first, so it has to work.
     #[test]
-    fn the_guides_example_loads() {
-        let text = std::fs::read_to_string(root().join("docs/theme-guide.txt")).unwrap().replace("\r\n", "\n");
-        let part = |name: &str| text.split(&format!("----- {name} -----\n")).nth(1).unwrap().split("\n----- end -----").next().unwrap().to_string();
-        let d = std::env::temp_dir().join(format!("gameluncher-guide-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        for f in ["theme.json", "theme.slint"] { std::fs::write(d.join(f), part(f)).unwrap() }
-        let r = load(&d).map(|_| ());
+    fn the_kits_starter_loads() {
+        let d = std::env::temp_dir().join(format!("gameluncher-kit-{}", std::process::id()));
+        kit(&d).unwrap();
+        let r = load(&d.join("Plain")).map(|_| ());
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(r, Ok(()));
     }
