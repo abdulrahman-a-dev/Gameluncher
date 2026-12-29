@@ -206,6 +206,7 @@ Closing plays the same thing backwards in 560 ms, ending on the same slice.
 ## 8. Search, sort, favorites, hidden
 ![Search frames](shots/a5-search.jpg)
 - Typing anywhere in normal mode starts searching at once.
+- A click on the search box shows the text cursor in it (owner, 2026-12-30: a click did nothing). A text field that is taken away while it is written in gives the keyboard back, so typing searches again.
 - The list never refreshes:
   - games that stay **glide** from their old place to the new one in 520 ms (ease), above the others
   - games that leave fade out and shrink to 86% where they stood, in 240 ms

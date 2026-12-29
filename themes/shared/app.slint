@@ -208,6 +208,8 @@ export global App {
     callback new-id() -> string;
     in-out property <bool> typing;       // a text field has the keyboard
     in-out property <string> writer;     // which one: from one field to the next, the old one hears last that it is over
+    in-out property <int> call;          // `Keys` asks if the field that is written in still exists
+    in-out property <int> heard;         // its answer: the same number
     // the on-screen keyboard. `typed` goes to the search, or to the field that has the focus
     in property <bool> keys-on;
     in property <bool> keys-search;
@@ -271,6 +273,8 @@ export component Keys inherits FocusScope {
     // a text field may have taken the keyboard
     property <bool> free: !App.typing;
     changed free => { if free { self.focus(); } }
+    // a field that is taken away while it is written in (another tab, a line that changed) cannot say that it is over
+    Timer { running: App.typing; interval: 100ms; triggered => { if App.heard != App.call { App.heard = App.call; App.typing = false; } else { App.call += 1; } } }
     key-pressed(e) => { return App.key(e.text, e.repeat) ? EventResult.accept : EventResult.reject; }
     key-released(e) => { App.key-up(e.text); return EventResult.accept; }
 }

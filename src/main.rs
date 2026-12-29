@@ -33,6 +33,8 @@ fn main() {
     if let Some(id) = after("--watch").or_else(|| after("--play")) { return play::watch(id, !arg("--alone")) }
     if arg("--backup") { return backup::quiet(None) }
     let sample = arg("--proof") || arg("--sample"); // made-up games, nothing is saved
+    // and never the player's own folder or sign-ins. No other thread runs yet
+    if sample && std::env::var_os("GAMELUNCHER_DATA").is_none() { unsafe { std::env::set_var("GAMELUNCHER_DATA", std::env::temp_dir().join("gameluncher-sample")) } }
     if !sample && !data::only_copy(app::come_forward, || app::leave()) { return }
     data::start_log();
     let settings = (!sample).then(|| data::load(&data::dir().join("settings.json")));

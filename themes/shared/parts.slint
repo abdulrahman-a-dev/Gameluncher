@@ -154,6 +154,9 @@ export component Bar {
     preferred-width: row.preferred-width;
     height: 40px;
     property <int> choosing;             // 1 sort, 2 collections
+    property <bool> searching;           // the search box was clicked: it shows that it listens, although letters always go to it
+    property <bool> over: App.popup-on || App.open;
+    changed over => { searching = false; }
     property <[string]> sorts: ["Last played", "Name", "Playtime"];
     // a click anywhere else closes the list
     if choosing > 0: TouchArea { x: -4000px; y: -4000px; width: 8000px; height: 8000px; clicked => { choosing = 0; } }
@@ -164,7 +167,8 @@ export component Bar {
             words := Text {
                 x: Math.min(14px, 210px - 14px - self.width); text: App.query == "" ? "Search" : App.query; color: App.query == "" ? Look.quiet : Look.ink;
             }
-            if App.query != "": Rectangle { x: words.x + words.width + 2px; width: 1.5px; height: 18px; background: Look.ink; }
+            if App.query != "" || searching: Rectangle { x: App.query == "" ? words.x - 3px : words.x + words.width + 2px; width: 1.5px; height: 18px; background: Look.ink; }
+            TouchArea { enabled: root.live; mouse-cursor: MouseCursor.text; clicked => { searching = true; } }
         }
         sort := Drop {
             width: 124px; fill: root.fill; fill-over: root.fill-over; text: sorts[App.sort]; clicked => { choosing = choosing == 1 ? 0 : 1; }
@@ -275,6 +279,8 @@ export component Field inherits Rectangle {
     callback accepted(string);
     property <bool> typing: words.has-focus;
     changed typing => { if typing { App.writer = spot.id; App.typing = true; } else if App.writer == spot.id { App.typing = false; } if leaves && !typing && words.text != text { root.accepted(words.text); } }
+    property <int> call: App.call;
+    changed call => { if words.has-focus { App.heard = call; } }
     property <string> now: words.text;
     changed now => { if live { root.accepted(now); } }
     property <string> typed: App.typed;
