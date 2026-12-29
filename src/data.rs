@@ -132,9 +132,12 @@ pub fn time(t: &str) -> Option<i64> {
     let n = |a: usize, z: usize| t.get(a..z)?.parse::<i64>().ok();
     Some(crate::stats::day_of(n(0, 4)?, n(5, 7)?, n(8, 10)?) * 86400 + n(11, 13)? * 3600 + n(14, 16)? * 60 + n(17, 19)?)
 }
+/// A throwaway data folder has its own: a test must never touch what the player saved.
+fn kept_as(name: &str) -> String { if std::env::var_os("GAMELUNCHER_DATA").is_some() { format!("{name} ({})", dir().display()) } else { name.into() } }
 /// What the player trusts us with, kept by Windows itself, never in our files.
 pub fn secret(name: &str) -> Option<String> {
     use windows::Win32::Security::Credentials::*;
+    let name = &kept_as(name);
     unsafe {
         let mut c = std::ptr::null_mut();
         CredReadW(&HSTRING::from(name), CRED_TYPE_GENERIC, None, &mut c).ok()?;
@@ -146,6 +149,7 @@ pub fn secret(name: &str) -> Option<String> {
 /// Empty: forget it.
 pub fn set_secret(name: &str, s: &str) -> Result<(), String> {
     use windows::{Win32::Security::Credentials::*, core::PWSTR};
+    let name = &kept_as(name);
     let (mut n, mut b) = (name.encode_utf16().chain([0]).collect::<Vec<u16>>(), s.trim().as_bytes().to_vec());
     unsafe {
         if b.is_empty() { return CredDeleteW(&HSTRING::from(name), CRED_TYPE_GENERIC, None).map_err(|e| e.message()) }

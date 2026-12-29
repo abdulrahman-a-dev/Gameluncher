@@ -3,7 +3,7 @@ use super::*;
 use crate::{art, shell, update};
 
 pub enum Got { Pick(usize), Text(String) }
-enum Kind { /** the answers, and which one it is now */ Choice(Vec<String>, i32), /** less, the value, more */ Step(String), Text(String) }
+enum Kind { /** the answers, and which one it is now */ Choice(Vec<String>, i32), /** less, the value, more */ Step(String), Text(String), /** known while it is typed, for a button beside it; true: shown as dots */ Paste(String, bool) }
 pub struct Line { label: String, note: String, kind: Kind, /** answers below the words */ wide: bool, /** this answer is asked twice */ risky: Option<usize>, picture: Option<Image>, act: Box<dyn Fn(&mut App, Got)> }
 impl Line {
     fn new(label: &str, note: &str, kind: Kind, act: impl Fn(&mut App, Got) + 'static) -> Self { Self { label: label.into(), note: note.into(), kind, wide: false, risky: None, picture: None, act: Box::new(act) } }
@@ -19,6 +19,8 @@ pub fn choice<S: Into<String>>(label: &str, note: &str, options: impl IntoIterat
 pub fn button(label: &str, note: &str, word: &str, act: impl Fn(&mut App) + 'static) -> Line { choice(label, note, [word], -1, move |a, _| act(a)) }
 /// One button that says how it is now.
 pub fn switch(label: &str, note: &str, on: bool, act: impl Fn(&mut App, bool) + 'static) -> Line { choice(label, note, [if on { "On" } else { "Off" }], -1, move |a, _| act(a, !on)) }
+/// Hears every change at once, so it needs no Enter. It must not dress the lines: the player is still typing.
+pub fn paste(label: &str, note: &str, now: &str, dots: bool, act: impl Fn(&mut App, String) + 'static) -> Line { Line::new(label, note, Kind::Paste(now.into(), dots), move |a, g| if let Got::Text(t) = g { act(a, t) }) }
 /// `act` gets -1 or 1.
 pub fn step(label: &str, note: &str, now: String, act: impl Fn(&mut App, f64) + 'static) -> Line { Line::new(label, note, Kind::Step(now), move |a, g| if let Got::Pick(k) = g { act(a, if k == 0 { -1. } else { 1. }) }) }
 pub fn text(label: &str, note: &str, now: &str, act: impl Fn(&mut App, String) + 'static) -> Line { Line::new(label, note, Kind::Text(now.into()), move |a, g| if let Got::Text(t) = g { act(a, t) }) }
@@ -216,7 +218,7 @@ impl App {
     /// Rows change in place, so the focus and a half written text stay where they are.
     pub fn dress_settings(&self) {
         let v: Vec<Value> = self.lines().into_iter().enumerate().map(|(n, l)| {
-            let (kind, mut options, now, text) = match l.kind { Kind::Choice(o, n) => ("choice", o, n, String::new()), Kind::Step(t) => ("step", vec![], 0, t), Kind::Text(t) => ("text", vec![], 0, t) };
+            let (kind, mut options, now, text) = match l.kind { Kind::Choice(o, n) => ("choice", o, n, String::new()), Kind::Step(t) => ("step", vec![], 0, t), Kind::Text(t) => ("text", vec![], 0, t), Kind::Paste(t, dots) => (if dots { "secret" } else { "paste" }, vec![], 0, t) };
             if let Some((line, k)) = self.sure && line == n && let Some(o) = options.get_mut(k) { *o = "Really?".into() }
             Value::Struct(Struct::from_iter([
                 ("kind".into(), Value::String(kind.into())), ("label".into(), Value::String(l.label.into())), ("note".into(), Value::String(l.note.into())), ("options".into(), add::texts(options)), ("value".into(), num(now as f32)), ("text".into(), Value::String(text.into())),
@@ -247,6 +249,7 @@ impl App {
         let mut l = self.lines();
         if line >= l.len() { return }
         let l = l.swap_remove(line);
+        if matches!(l.kind, Kind::Paste(..)) { return (l.act)(self, got) }
         if let Got::Pick(k) = got && (l.risky == Some(k) || l.risky == Some(usize::MAX)) && self.sure != Some((line, k)) { self.sure = Some((line, k)); return self.dress_settings() }
         self.sure = None;
         let old = self.s.clone();

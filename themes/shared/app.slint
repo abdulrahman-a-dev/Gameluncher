@@ -192,6 +192,7 @@ export global App {
     callback spot(string, int, length, length, length, length);
     callback new-id() -> string;
     in-out property <bool> typing;       // a text field has the keyboard
+    in-out property <string> writer;     // which one: from one field to the next, the old one hears last that it is over
     // the on-screen keyboard. `typed` goes to the search, or to the field that has the focus
     in property <bool> keys-on;
     in property <bool> keys-search;

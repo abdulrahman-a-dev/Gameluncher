@@ -20,7 +20,7 @@ img { display: block; max-width: 100%; max-height: 420px; margin: 12px 0; border
 </style>
 
 <h1>Your own Google ID</h1>
-<p>You need this only if Google says <b>the sign-in limit is reached</b>. It is free and takes about 10 minutes. The grey boxes are simple drawings of what to look for, with the thing to press marked in yellow. Google changes its pages now and then, so the words matter more than the places.</p>
+<p>Gameluncher needs this to put your backups into your Google Drive. It is free and takes about 10 minutes. The grey boxes are simple drawings of what to look for, with the thing to press marked in yellow. Google changes its pages now and then, so the words matter more than the places.</p>
 
 <h2>1. Make a project</h2>
 <p>Open <a href="https://console.cloud.google.com/projectcreate">console.cloud.google.com/projectcreate</a> and sign in with the Google account whose Drive should hold your backups.</p>
@@ -51,8 +51,8 @@ img { display: block; max-width: 100%; max-height: 420px; margin: 12px 0; border
 <div class="screen"><small>Client ID, ends in .apps.googleusercontent.com</small><span class="press">Copy</span><small>Client secret, starts with GOCSPX-</small><span class="press">Copy</span></div>
 
 <h2>8. Put them into Gameluncher</h2>
-<p>In <b>Settings &gt; Backup</b>, paste each one into its own box and press <b>Enter</b> after each.</p>
-<div class="screen"><small>Google client ID</small><span class="field">…apps.googleusercontent.com</span><small>Google client secret</small><span class="field">GOCSPX-…</span><small>then, above them, at Google Drive</small><span class="press">Sign in</span></div>
-<p>Your browser may warn that Google has not checked this app. It is your own app: choose <b>Advanced</b>, then <b>Go to Gameluncher</b>.</p>
+<p>In <b>Settings &gt; Backup</b>, paste each one into its own box and press <b>Connect</b>. Gameluncher asks Google if they are right and tells you.</p>
+<div class="screen"><small>Google client ID</small><span class="field">…apps.googleusercontent.com</span><small>Google client secret</small><span class="field">GOCSPX-…</span><span class="press">Connect</span></div>
+<p>If they are right, your browser opens for the last step: choose your account and allow it. It may warn that Google has not checked this app. It is your own app, so choose <b>Advanced</b>, then <b>Go to Gameluncher</b>.</p>
 <p>Treat the secret like a password: do not put it in chats or screenshots.</p>
 </html>

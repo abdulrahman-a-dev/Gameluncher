@@ -1,10 +1,12 @@
 //! Backups of saves and the library, as the player sees them: a section of Settings, and a line for each game.
-use super::{edit::later, launch::after, settings::{Line, button, choice, switch, text}, *};
+use super::{edit::later, launch::after, settings::{Line, button, choice, paste, switch}, *};
 use crate::{backup, play, progress::Job, tools::{self, LUDUSAVI, RCLONE}};
 use std::sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}};
 
 #[derive(Default)]
 pub struct Saves { /** one runs now */ busy: bool, /** Google is asking in the browser, and the switch that ends the waiting */ asking: Option<Arc<AtomicBool>>,
+    /// Google ID and secret as they stand in their boxes, Google is asked about them, and why it did not work the last time.
+    typed: (String, String), checking: bool, why: String,
     /// The backups of the game that is edited: None while they are looked for.
     of: u32, list: Option<Result<Vec<(String, i64)>, String>> }
 
@@ -33,36 +35,52 @@ impl App {
             1 => a.choose_path(true, |a, p| { a.s.backup_to = Some(p.join("Gameluncher backups")); a.save(); a.dress_settings() }),
             _ => a.s.backup_to = None,
         }).wide());
-        if self.saves.asking.is_some() { v.push(button("Google Drive", "Your browser is open. Choose your account there and allow it.", "Stop waiting", |a| if let Some(s) = a.saves.asking.take() { s.store(true, Relaxed) })) }
-        else if backup::signed_in() {
-            v.push(choice("Google Drive", "Every backup is copied there too, into the folder Gameluncher. Nothing there is ever deleted by the launcher.", ["Get backups from there", "Sign out"], -1, |a, k| if k == 0 { a.fetch_backups() } else { match backup::sign_out() { Ok(()) => a.say("Signed out. Your files stay in Google Drive"), Err(e) => a.say(&e) } }));
-        } else {
-            let more = if RCLONE.here() { String::new() } else { format!(" Uses rclone, a free program from github.com/rclone ({} MB).", RCLONE.mb) };
-            v.push(button("Google Drive", &format!("Sign in on Google's own page, in your browser. The launcher can only see files it put there itself.{more}"), "Sign in", |a| {
-                let (id, secret) = backup::typed();
-                if id.is_empty() != secret.is_empty() { return a.say(if id.is_empty() { "Add the client ID too, or remove your own Google ID" } else { "Add the client secret too, or remove your own Google ID" }) }
-                a.with_tool(&RCLONE, |a| a.sign_in())
-            }));
-        }
-        let (id, secret) = backup::typed();
-        v.push(text("Google client ID", "Only if Google says its sign-in limit is reached: use your own. Paste, then press Enter.", &id, |a, t| a.own_google(Some(t), None)));
-        v.push(text("Google client secret", if secret.is_empty() { "Paste, then press Enter." } else { "Saved by Windows, and not shown. Paste a new one to replace it." }, "", |a, t| if !t.trim().is_empty() { a.own_google(None, Some(t)) }));
-        let none = id.is_empty() && secret.is_empty();
-        v.push(choice("How to get these two", "Free, about 10 minutes, step by step with pictures. Opens in your browser.", if none { vec!["Show me how"] } else { vec!["Show me how", "Remove mine"] }, -1, |a, k| {
-            if k == 0 { return shell::open(&root().join("docs/google-id.html")) }
-            match backup::keep_own("", "") { Ok(()) => { let _ = backup::sign_out(); a.say("Removed. Sign in again") } Err(e) => a.say(&e) }
-        }));
+        self.google_lines(&mut v);
         v
     }
-    fn own_google(&mut self, id: Option<String>, secret: Option<String>) {
-        let had = backup::typed();
-        let new = (id.map_or(had.0.clone(), |t| t.trim().into()), secret.map_or(had.1.clone(), |t| t.trim().into()));
-        if new == had { return }
-        if new.0.contains(char::is_whitespace) || new.1.contains(char::is_whitespace) { return self.say("One value in each box, without spaces") }
-        match backup::keep_own(&new.0, &new.1) {
-            Ok(()) => { let _ = backup::sign_out(); self.say(if new.0.is_empty() || new.1.is_empty() { "Kept. Now add the other one" } else { "Both are kept by Windows. Now sign in" }) }
-            Err(e) => self.say(&e),
+    /// Two boxes and one button. Once Google knows the two, the boxes make room for a line that says so, and the browser asks for the rest.
+    fn google_lines(&self, v: &mut Vec<Line>) {
+        let s = &self.saves;
+        let more = if RCLONE.here() { String::new() } else { format!(" Uses rclone, a free program from github.com/rclone ({} MB).", RCLONE.mb) };
+        if backup::own().is_none() {
+            v.push(paste("Google client ID", "Ends in .apps.googleusercontent.com", &s.typed.0, false, |a, t| a.saves.typed.0 = t));
+            v.push(paste("Google client secret", "Starts with GOCSPX-", &s.typed.1, true, |a, t| a.saves.typed.1 = t));
+            let note = if s.checking { "Asking Google about these two" } else if !s.why.is_empty() { &s.why } else { &format!("Paste both, then press Connect. Every backup is then copied to your Google Drive too.{more}") };
+            v.push(button("Google Drive", note, if s.checking { "Checking" } else { "Connect" }, |a| a.connect()));
+            v.push(button("How to get these two", "Free, about 10 minutes, step by step with pictures. Opens in your browser.", "Show me how", |_| shell::open(&root().join("docs/google-id.html"))));
+            return;
         }
+        v.push(choice("Google ID and secret", "\u{2713} They work. Kept by Windows.", ["Show me how", "Use others"], -1, |a, k| {
+            if k == 0 { return shell::open(&root().join("docs/google-id.html")) }
+            if let Some(s) = a.saves.asking.take() { s.store(true, Relaxed) }
+            a.saves.why.clear();
+            if let Err(e) = backup::forget_own().and_then(|_| if backup::signed_in() { backup::sign_out() } else { Ok(()) }) { a.say(&e) }
+        }));
+        if s.asking.is_some() { v.push(button("Google Drive", "Last step: choose your account in the browser and allow it. If Google shows an error there, press Stop waiting.", "Stop waiting", |a| if let Some(s) = &a.saves.asking { s.store(true, Relaxed) })) }
+        else if backup::signed_in() {
+            v.push(choice("Google Drive", "\u{2713} Connected. Every backup is copied there too, into the folder Gameluncher. Nothing there is ever deleted by the launcher.", ["Get backups from there", "Sign out"], -1, |a, k| if k == 0 { a.fetch_backups() } else { match backup::sign_out() { Ok(()) => a.say("Signed out. Your files stay in Google Drive"), Err(e) => a.say(&e) } }));
+        } else {
+            let note = if s.why.is_empty() { format!("Sign in on Google's own page, in your browser. The launcher can only see files it put there itself.{more}") } else { s.why.clone() };
+            v.push(button("Google Drive", &note, "Sign in", |a| a.with_tool(&RCLONE, |a| a.sign_in())));
+        }
+    }
+    /// Asks Google whether the two belong together, keeps them, and goes on in the browser.
+    fn connect(&mut self) {
+        if self.saves.checking { return }
+        let (id, secret) = (self.saves.typed.0.trim().to_string(), self.saves.typed.1.trim().to_string());
+        if id.is_empty() || secret.is_empty() { self.saves.why = format!("Paste the client {} too", if id.is_empty() { "ID" } else { "secret" }); return }
+        self.saves.checking = true;
+        std::thread::spawn(move || {
+            let r = backup::check_own(&id, &secret).and_then(|_| backup::keep_own(&id, &secret));
+            later(move |a| {
+                a.saves.checking = false;
+                match r {
+                    Ok(()) => { (a.saves.typed, a.saves.why) = Default::default(); a.say("The Google ID and secret work"); a.with_tool(&RCLONE, |a| a.sign_in()) }
+                    Err(e) => { data::log(&format!("Google ID: {e}")); a.saves.why = e }
+                }
+                a.dress_settings();
+            });
+        });
     }
     /// The small cloud at the top right: 1 going up, 2 it is in Google Drive, 3 it did not get there.
     pub fn cloud_is(&mut self, state: i32) {
@@ -98,15 +116,20 @@ impl App {
         });
     }
     fn sign_in(&mut self) {
+        if self.saves.asking.is_some() { return }
+        self.saves.why.clear();
         let stop = Arc::new(AtomicBool::new(false));
         self.saves.asking = Some(stop.clone());
         self.dress_settings();
         std::thread::spawn(move || {
             // what is there already comes first, or a new PC would hide the backups of the old one
-            let r = backup::sign_in(&stop).and_then(|_| backup::fetch(&Job::new("Google Drive")));
+            // "Connected" is only said once Google Drive itself has answered
+            let r = backup::sign_in(&stop).and_then(|_| backup::fetch(&Job::new("Google Drive")).inspect_err(|_| { let _ = backup::sign_out(); }));
             later(move |a| {
+                // other values are being put in by now
+                if !a.saves.asking.as_ref().is_some_and(|s| Arc::ptr_eq(s, &stop)) { return }
                 a.saves.asking = None;
-                match r { Ok(()) => { a.say("Signed in to Google Drive"); a.back_up_saves(None, true) } Err(e) => { data::log(&format!("Google Drive: {e}")); a.say(&e) } }
+                match r { Ok(()) => { a.say("Google Drive is connected"); a.back_up_saves(None, true) } Err(e) => { data::log(&format!("Google Drive: {e}")); a.saves.why = e } }
                 a.dress_settings();
             });
         });

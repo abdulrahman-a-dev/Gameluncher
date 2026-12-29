@@ -1,9 +1,9 @@
 //! Copies of game saves and of the library, on this PC and in the player's own Google Drive.
 //! Ludusavi knows where nearly every game keeps its saves; rclone brings them to Google. Neither ever deletes a save.
-use crate::{data::{self, Settings}, library::{Game, Library}, progress::Job, scan, shell, tools::{LUDUSAVI, RCLONE}};
+use crate::{data::{self, Settings}, library::{Game, Library}, net, progress::Job, scan, shell, tools::{LUDUSAVI, RCLONE}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{ffi::OsStr, io::{BufRead, BufReader}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::atomic::{AtomicBool, Ordering::Relaxed}, time::{Duration, Instant}};
+use std::{ffi::OsStr, io::{BufRead, BufReader, Read}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::atomic::{AtomicBool, Ordering::Relaxed}, time::{Duration, Instant}};
 
 /// How the last one went. `cloud`: it is in Google Drive too.
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
@@ -186,17 +186,38 @@ fn keep_library(to: &Path) -> Result<(), String> {
 // ---- Google Drive
 
 const TOKEN: &str = "Gameluncher Google Drive";
-/// The player's own "ID secret" from Google, if the one of rclone gets too slow.
+/// The player's own "ID secret" from Google, only ever both: they are asked for together and kept once Google knows them.
+/// (rclone has one for everybody, but Google turns people away there: too many use it.)
 pub const OWN: &str = "Gameluncher Google ID";
 pub fn signed_in() -> bool { data::secret(TOKEN).is_some() }
 pub fn sign_out() -> Result<(), String> { data::set_secret(TOKEN, "") }
-/// What is typed so far, kept as "ID secret": either half may still be missing.
-pub fn typed() -> (String, String) { data::secret(OWN).and_then(|s| s.split_once(' ').map(|(a, b)| (a.to_string(), b.to_string()))).unwrap_or_default() }
-pub fn keep_own(id: &str, secret: &str) -> Result<(), String> {
-    let (id, secret) = (id.trim(), secret.trim());
-    data::set_secret(OWN, &if id.is_empty() && secret.is_empty() { String::new() } else { format!("{id} {secret}") })
+pub fn own() -> Option<(String, String)> { pair(&data::secret(OWN)?) }
+fn pair(s: &str) -> Option<(String, String)> { s.split_once(' ').filter(|(a, b)| !a.is_empty() && !b.is_empty()).map(|(a, b)| (a.into(), b.into())) }
+pub fn keep_own(id: &str, secret: &str) -> Result<(), String> { data::set_secret(OWN, &format!("{id} {secret}")) }
+pub fn forget_own() -> Result<(), String> { data::set_secret(OWN, "") }
+
+/// Does Google know this ID, and is this its secret? Asked with a made-up sign-in: Google looks at the two before it refuses that.
+pub fn check_own(id: &str, secret: &str) -> Result<(), String> {
+    use std::{io::Write, os::windows::process::CommandExt};
+    if [id, secret].iter().any(|t| t.contains(char::is_whitespace)) { return Err("There is a space in one of them. Copy it again with the copy button in Google Cloud".into()) }
+    let to = std::env::var("GAMELUNCHER_GOOGLE").unwrap_or("https://oauth2.googleapis.com/token".into()); // another address for tests
+    let exe = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32\\curl.exe");
+    // the secret goes in through the pipe: other programs can read a command line
+    let mut p = Command::new(exe).args(["-s", "--max-time", "15", "--data", "@-", &to]).creation_flags(0x0800_0000).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("curl: {e}"))?;
+    let ask = format!("grant_type=authorization_code&code=x&redirect_uri={}&client_id={}&client_secret={}", net::escape("http://127.0.0.1:53682/"), net::escape(id), net::escape(secret));
+    p.stdin.take().unwrap().write_all(ask.as_bytes()).map_err(|e| e.to_string())?;
+    known(&p.wait_with_output().map_err(|e| e.to_string())?.stdout)
 }
-fn own() -> Option<(String, String)> { Some(typed()).filter(|(a, b)| !a.is_empty() && !b.is_empty()) }
+fn known(answer: &[u8]) -> Result<(), String> {
+    let v: Value = serde_json::from_slice(answer).map_err(|_| "Google cannot be reached. Look at your internet connection and press Connect again")?;
+    match (v["error"].as_str().unwrap_or(""), v["error_description"].as_str().unwrap_or("")) {
+        ("invalid_client", d) if d.contains("not found") => Err("Google does not know this client ID. Copy it again: it ends in .apps.googleusercontent.com".into()),
+        ("invalid_client" | "unauthorized_client", _) => Err("The ID is right, but the secret is not the one that belongs to it. Copy the secret again, or add a new one in Google Cloud".into()),
+        ("redirect_uri_mismatch", _) => Err("This ID is not for a desktop app. Make a new client in Google Cloud and choose Desktop app".into()),
+        // "invalid_grant": the two are right, only the made-up sign-in is not. Anything else shows in the browser
+        _ => Ok(()),
+    }
+}
 
 /// Google asks in the browser. The answer is kept by Windows, never in our files.
 pub fn sign_in(stop: &AtomicBool) -> Result<(), String> {
@@ -205,19 +226,35 @@ pub fn sign_in(stop: &AtomicBool) -> Result<(), String> {
     // "drive.file": it sees only what it put there itself
     let mut c = RCLONE.run();
     c.env("RCLONE_CONFIG", &conf).args(["config", "create", "gameluncher", "drive", "scope=drive.file", "config_is_local=true"]);
-    match own() { Some((id, secret)) => { c.arg(format!("client_id={id}")).arg(format!("client_secret={secret}")); } None => { c.arg("config_shared_client_id=true"); } }
+    let (id, secret) = own().ok_or("Paste your Google ID and secret first")?;
+    c.arg(format!("client_id={id}")).arg(format!("client_secret={secret}"));
     let r = (|| {
-        let mut p = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+        let mut p = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
         let from = Instant::now();
         while p.try_wait().map_err(|e| e.to_string())?.is_none() {
-            if stop.load(Relaxed) || from.elapsed() > Duration::from_secs(300) { let _ = p.kill(); let _ = p.wait(); return Err("You are not signed in to Google Drive".into()) }
+            if stop.load(Relaxed) || from.elapsed() > Duration::from_secs(300) { let _ = p.kill(); let _ = p.wait(); return Err("Google did not finish the sign-in. If its page showed an error, compare your steps with Show me how, then sign in again".into()) }
             std::thread::sleep(Duration::from_millis(200));
         }
         let t = std::fs::read_to_string(&conf).unwrap_or_default();
-        data::set_secret(TOKEN, token(&t).ok_or("Google did not let the launcher in")?)
+        let Some(t) = token(&t) else {
+            let mut said = String::new();
+            let _ = p.stderr.take().unwrap().read_to_string(&mut said);
+            return Err(refused(&said))
+        };
+        data::set_secret(TOKEN, t)
     })();
     let _ = std::fs::remove_file(conf);
     r
+}
+/// What rclone says, in words that help.
+fn refused(said: &str) -> String {
+    let has = |w: &[&str]| w.iter().any(|w| said.contains(w));
+    if has(&["accessNotConfigured", "SERVICE_DISABLED", "has not been used in project"]) { "Google Drive is not turned on for your Google Cloud project. Open the Google Drive API page there, press Enable, wait a minute and sign in again".into() }
+    else if has(&["access_denied"]) { "Google was told not to allow it. Sign in again and press Allow or Continue".into() }
+    else if has(&["invalid_client", "deleted_client"]) { "Google does not accept this ID and secret any more. Press Use others and paste them again".into() }
+    else if has(&["53682"]) && has(&["bind", "address"]) { "Another sign-in is still waiting. Restart your PC and sign in again".into() }
+    else if has(&["invalid_grant", "token"]) { "Google Drive wants you to sign in again".into() }
+    else { format!("Google Drive: {}", said.trim().lines().last().unwrap_or("it did not say why").chars().take(160).collect::<String>()) }
 }
 fn token(conf: &str) -> Option<&str> { conf.lines().find_map(|l| l.strip_prefix("token = ")).map(str::trim).filter(|t| t.starts_with('{')) }
 
@@ -251,7 +288,7 @@ fn cloud(dir: &Path, up: bool, job: &Job) -> Result<(), String> {
     let s = p.wait().map_err(|e| e.to_string())?;
     // 3: the folder is not there. Nothing was ever sent, so there is nothing to bring back
     if s.success() || !up && s.code() == Some(3) { return Ok(()) }
-    Err(if why.contains("invalid_grant") || why.contains("token") { "Google Drive wants you to sign in again".into() } else { format!("Google Drive: {}", why.chars().take(160).collect::<String>()) })
+    Err(refused(&why))
 }
 /// Everything in Google Drive that is not here.
 pub fn fetch(job: &Job) -> Result<(), String> {
@@ -268,6 +305,22 @@ mod tests {
     fn only_a_games_own_key_is_removed() {
         assert_eq!(own_key("HKEY_CURRENT_USER/Software/Maker/Game").as_deref(), Some("Software\\Maker\\Game"));
         for k in ["HKEY_CURRENT_USER/Software/Maker", "HKEY_CURRENT_USER/Software/Microsoft/Windows", "HKEY_LOCAL_MACHINE/Software/Maker/Game", "HKEY_CURRENT_USER/Environment/A/B", ""] { assert_eq!(own_key(k), None, "{k}") }
+    }
+    #[test]
+    fn a_google_id_is_whole_or_not_there() {
+        assert_eq!(pair("1-a.apps.googleusercontent.com GOCSPX-b"), Some(("1-a.apps.googleusercontent.com".into(), "GOCSPX-b".into())));
+        // what the version before could leave behind: one half took the place of the other
+        for s in ["GOCSPX-b", "1-a.apps.googleusercontent.com", "", " GOCSPX-b"] { assert_eq!(pair(s), None, "{s}") }
+    }
+    #[test]
+    fn hears_what_google_thinks_of_an_id() {
+        let says = |error: &str, why: &str| known(json!({ "error": error, "error_description": why }).to_string().as_bytes());
+        assert_eq!(says("invalid_grant", "Malformed auth code."), Ok(()));
+        assert!(says("invalid_client", "The OAuth client was not found.").unwrap_err().contains("client ID"));
+        assert!(says("invalid_client", "The provided client secret is invalid.").unwrap_err().contains("secret"));
+        assert!(known(b"").unwrap_err().contains("reached"));
+        assert!(refused("googleapi: Error 403: Google Drive API has not been used in project 1 before or it is disabled., accessNotConfigured").contains("Enable"));
+        assert!(refused("couldn't fetch token: invalid_grant").contains("sign in again"));
     }
     #[test]
     fn reads_what_the_tools_say() {

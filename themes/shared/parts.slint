@@ -270,9 +270,13 @@ export component Field inherits Rectangle {
     in property <string> hint;
     in property <string> name;
     in property <bool> leaves;          // leaving the field is as good as Enter
+    in property <bool> live;            // and so is every change
+    in property <bool> dots;
     callback accepted(string);
     property <bool> typing: words.has-focus;
-    changed typing => { App.typing = typing; if leaves && !typing && words.text != text { root.accepted(words.text); } }
+    changed typing => { if typing { App.writer = spot.id; App.typing = true; } else if App.writer == spot.id { App.typing = false; } if leaves && !typing && words.text != text { root.accepted(words.text); } }
+    property <string> now: words.text;
+    changed now => { if live { root.accepted(now); } }
     property <string> typed: App.typed;
     changed typed => { if App.field == spot.id { words.text = typed; } }
     property <int> done: App.typed-done;
@@ -286,7 +290,7 @@ export component Field inherits Rectangle {
     init => { words.text = text; }
     if words.text == "": Text { x: 14px; text: hint; color: Look.quiet; font-size: App.full ? 19px : 15px; }
     words := TextInput {
-        x: 14px; width: parent.width - 28px; vertical-alignment: center;
+        x: 14px; width: parent.width - 28px; vertical-alignment: center; input-type: dots ? InputType.password : InputType.text;
         color: Look.ink; font-size: App.full ? 19px : 15px; selection-background-color: Look.accent; selection-foreground-color: Look.on-accent;
         accepted => { root.accepted(self.text); }
         key-pressed(e) => {
@@ -379,6 +383,7 @@ component Options inherits VerticalLayout {
                 Text { width: App.full ? 84px : 66px; text: line.text; color: Look.ink; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                 PopBtn { name: "set-" + i + "-1"; text: "+"; clicked => { App.set-to(i, 1); } }
             }
+            if line.kind == "paste" || line.kind == "secret": Field { name: "set-" + i; live: true; dots: line.kind == "secret"; min-width: 320px; horizontal-stretch: 0; text: line.text; accepted(t) => { App.set-text(i, t); } }
             if line.kind == "text": Field { name: "set-" + i; leaves: true; min-width: 320px; horizontal-stretch: 0; text: line.text; accepted(t) => { App.set-text(i, t); } }
         }
     }
