@@ -1,9 +1,10 @@
 [package]
 name = "gameluncher"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "A smooth game launcher for Windows"
-# where new versions come from: repository = "https://github.com/OWNER/NAME". Without it the launcher does not look for any
+# where new versions come from. Without it the launcher does not look for any
+repository = "https://github.com/abdulrahman-a-dev/Gameluncher"
 
 [build-dependencies]
 embed-resource = "3"

@@ -29,7 +29,7 @@ impl App {
     /// Plays what belongs to this moment, or nothing.
     pub fn tune(&mut self) {
         self.tunes.due = 0.;
-        let away = self.launching || self.away || self.inst.window().is_minimized();
+        let away = self.launching || self.away || self.behind() || self.inst.window().is_minimized();
         let loud = self.trailer == 3 && self.clip.is_none() && !self.muted;
         let want = match &self.tunes.listen {
             _ if away => None,
@@ -224,6 +224,7 @@ impl App {
             let mut failed = 0;
             let all = Job::steps("Trailers and music", list.len(), "games");
             for (n, (g, f)) in list.into_iter().enumerate() {
+                crate::play::rest();
                 if stop.load(Relaxed) { return }
                 if let Some(id) = g.steam && !g.no_trailer && !trailer::kept(f.dir()) {
                     match trailer::find(&f.made(&format!("trailer-{id}.txt")), id).map_err(|e| e.to_string()).and_then(|u| u.map_or(Ok(()), |u| trailer::keep(&u, f.dir(), &Job::new(&format!("Trailer: {}", g.name))))) { Ok(()) => {} Err(e) => { failed += 1; data::log(&format!("trailer of {}: {e}", g.name)) } }

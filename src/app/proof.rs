@@ -173,6 +173,8 @@ pub fn drive() {
                 "theme" => { app(|a| a.add_theme(w[1..].join(" ").into())); }
                 "close" => win.window().dispatch_event(E::CloseRequested),
                 "state" => { app(|a| println!("theme {} full {} open {} peek {} game {} focus {:?} layer {} count {} camera {:.0} page {:.0}", a.theme, a.full, a.open, a.peek, a.lib.games[a.sel].name, a.focus, a.layer(), a.count, a.camera.pos, a.page.pos)); }
+                "sync" => { app(|a| a.sync_saves(true)); }
+                "newer" => { app(|a| a.pretend_newer()); }
                 "cloud" => { app(|a| a.cloud_is(n(1) as i32)); }
                 "quit" => std::process::exit(0),
                 x => println!("what is {x}?"),

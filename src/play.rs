@@ -3,7 +3,7 @@
 //! and the watcher never write the same file.
 use crate::{data, library::{Game, Library}};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, path::{Path, PathBuf}, time::{Duration, Instant}};
+use std::{collections::HashSet, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering::{Relaxed, SeqCst}}, time::{Duration, Instant}};
 use windows::{Win32::{Foundation::*, System::{Com::*, Diagnostics::ToolHelp::*, Threading::*}, UI::{Shell::*, WindowsAndMessaging::SW_SHOWNORMAL}}, core::{HSTRING, PCWSTR, PWSTR}};
 
 #[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
@@ -31,6 +31,7 @@ pub fn watch(id: u32, come_back: bool) {
             let mut on = running(&ours);
             while on.is_empty() && from.elapsed() < Duration::from_secs(60) { std::thread::sleep(Duration::from_millis(500)); on = running(&ours) }
             if on.is_empty() { s.problem = "nothing started within a minute".into() }
+            lowest(true);
             unsafe { let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX); }
             let mut last = Instant::now();
             while !on.is_empty() {
@@ -45,6 +46,7 @@ pub fn watch(id: u32, come_back: bool) {
             }
         }
     }
+    lowest(false);
     s.done = true;
     save(&s);
     if !come_back { crate::backup::quiet(Some(id)) }
@@ -84,6 +86,30 @@ fn path_of(id: u32) -> Option<PathBuf> {
 }
 /// Is a program from this folder running?
 pub fn busy(dir: &Path) -> bool { !running(&|p| inside(p, dir)).is_empty() }
+/// Play was pressed: the game is about to run.
+pub static STARTING: AtomicBool = AtomicBool::new(false);
+/// Any game of the library runs, or is about to, also one that was not started from here. Looks once through all programs.
+pub fn any(lib: &Library) -> bool {
+    if STARTING.load(SeqCst) || !sessions().1.is_empty() { return true }
+    let own: Vec<&Path> = lib.games.iter().map(|g| g.dir.as_path()).filter(|d| d.parent().is_some() && !lib.folders.iter().any(|f| f == d)).collect();
+    !running(&|p| own.iter().any(|d| inside(p, d))).is_empty()
+}
+
+/// The launcher stays open behind a running game: everything it does for itself waits.
+static QUIET: AtomicBool = AtomicBool::new(false);
+pub fn is_quiet() -> bool { QUIET.load(Relaxed) }
+/// Work in the background calls this before each piece.
+pub fn rest() { while is_quiet() { std::thread::sleep(Duration::from_secs(2)) } }
+/// Behind a game Windows gives the launcher only what nobody else wants, on the slow and saving cores.
+pub fn quiet(on: bool) { if QUIET.swap(on, Relaxed) != on { lowest(on) } }
+fn lowest(on: bool) {
+    unsafe {
+        let me = GetCurrentProcess();
+        let _ = SetPriorityClass(me, if on { IDLE_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS });
+        let save = PROCESS_POWER_THROTTLING_STATE { Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED, StateMask: if on { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 } };
+        let _ = SetProcessInformation(me, ProcessPowerThrottling, (&raw const save).cast(), size_of_val(&save) as u32);
+    }
+}
 /// Sleeps until one of them ends, at most a minute.
 fn wait(ids: &[u32]) {
     unsafe {

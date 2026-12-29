@@ -1,5 +1,5 @@
 //! Settings > Storage: what takes room, and the two questions asked before a game is moved or deleted.
-use super::{edit::later, launch::after, settings::{Line, button, choice, mb}, *};
+use super::{edit::later, launch::after, settings::{Line, button, choice, head, info, mb}, *};
 use crate::{backup, manage, music, play, progress::Job, shell, tools::LUDUSAVI};
 
 #[derive(Default)]
@@ -31,19 +31,22 @@ impl App {
     }
 
     pub fn storage_lines(&self) -> Vec<Line> {
-        let Some(sizes) = &self.storage.sizes else { return vec![button("Counting", "Looking at how much room everything takes", "Count again", App::count_sizes)] };
-        let sum = |k: usize| sizes.values().map(|s| s[k]).sum::<u64>();
-        let room = self.lib.folders.iter().filter_map(|f| Some(format!("{}: {} free", f.display(), mb(manage::free(f)?)))).collect::<Vec<_>>().join("\n");
-        let mut v = vec![
-            button("All trailers", &format!("{}. A game's trailer stays off until you turn it on again in Edit > Game.", mb(sum(1))), "Delete all", |a| a.drop_media(None, 1)).risky(0),
-            button("All music", &format!("{}.", mb(sum(2))), "Delete all", |a| a.drop_media(None, 2)).risky(0),
-            button("Game folders", &room, "Count again", App::count_sizes),
-        ];
+        let (Some(sizes), Some(used)) = (&self.storage.sizes, self.used) else { return vec![info("Counting", "")] };
+        let mut v = vec![head("Game folders")];
+        for f in &self.lib.folders { v.push(info(&f.display().to_string(), &manage::free(f).map_or(String::new(), |n| format!("{} free", mb(n))))) }
+        v.extend([
+            head("Launcher"),
+            button("Trailers", &mb(used[1]), "Delete all", |a| a.drop_media(None, 1)).risky(0),
+            button("Music", &mb(used[2]), "Delete all", |a| a.drop_media(None, 2)).risky(0),
+            info("Pictures", &mb(used[0])),
+            button("Temporary files", &mb(used[3]), "Clear", App::clear_made),
+            head("Games"),
+        ]);
         let mut games: Vec<&library::Game> = self.lib.games.iter().collect();
         games.sort_by_key(|g| (std::cmp::Reverse(sizes.get(&g.id).map_or(0, |s| s.iter().sum::<u64>())), g.name.to_lowercase()));
         for g in games {
             let s = sizes.get(&g.id).copied().unwrap_or_default();
-            let mut note = vec![if g.missing() { "Its files are not there".into() } else if s[0] > 0 { format!("{} in {}", mb(s[0]), g.dir.display()) } else { g.dir.display().to_string() }];
+            let mut note = vec![if g.missing() { "Its files are not there".into() } else if s[0] > 0 { format!("{}  ·  {}", mb(s[0]), g.dir.display()) } else { g.dir.display().to_string() }];
             if s[1] > 0 { note.push(format!("trailer {}", mb(s[1]))) }
             if s[2] > 0 { note.push(format!("music {}", mb(s[2]))) }
             let mut words = vec![];
@@ -80,6 +83,7 @@ impl App {
         if self.lib.games.get(self.sel).is_some_and(|g| gone.iter().any(|x| x.0 == g.id)) { self.stop_trailer() }
         self.tune();
         if let Some(s) = &mut self.storage.sizes { for x in &gone { if let Some(s) = s.get_mut(&x.0) { s[kind] = 0 } } }
+        if let Some(u) = &mut self.used { u[kind] = self.storage.sizes.iter().flat_map(|s| s.values()).map(|s| s[kind]).sum() }
         self.save();
         if !self.keep { return }
         // what plays now may still be fading out
@@ -118,7 +122,7 @@ impl App {
         let unit = manage::unit(&self.lib.folders, g);
         if manage::from_steam(g) {
             let steam = g.steam;
-            return vec![choice(&format!("Delete {name}?"), "Steam installed it, so Steam removes it and asks you once more. Its saves are Steam's to keep.", ["Open Steam's uninstall", "Cancel"], -1, move |a, k| match (k, steam) {
+            return vec![choice(&format!("Delete {name}?"), "", ["Remove it in Steam", "Cancel"], -1, move |a, k| match (k, steam) {
                 (0, Some(n)) => { if let Err(e) = shell::start(&format!("steam://uninstall/{n}"), "") { a.say(&e) } a.close_popup() }
                 (0, None) => a.say("I do not know its Steam number. Remove it in Steam"),
                 _ => a.back_to_storage(),
@@ -142,10 +146,10 @@ impl App {
             return vec![choice(&format!("Move {name}"), &note, words, -1, move |a, k| match to.get(k) { Some(f) => a.move_game(id, f.clone()), None => a.back_to_storage() }).wide()];
         }
         let found = match &self.storage.saves {
-            _ if !LUDUSAVI.here() => Err("Saves can only be found once backups are turned on in Settings. Any saved inside its folder go with it.".to_string()),
+            _ if !LUDUSAVI.here() => Err("Saves inside its folder go with it.".to_string()),
             None => Err("Looking for its saves.".into()),
-            Some(Err(e)) => Err(format!("{e}. Any saved inside its folder go with it.")),
-            Some(Ok(f)) if f.files.is_empty() && f.keys.is_empty() => Err("It has no saves here that I know of.".into()),
+            Some(Err(e)) => Err(format!("{e}. Saves inside its folder go with it.")),
+            Some(Ok(f)) if f.files.is_empty() && f.keys.is_empty() => Err("No saves found.".into()),
             Some(Ok(f)) => Ok(format!("Its saves: {} files{}{}. Deleting them also removes its backups{}.", f.files.len(), f.files.first().and_then(|p| p.parent()).map_or(String::new(), |d| format!(", in {}", d.display())), if f.keys.is_empty() { "" } else { " and entries in the registry" }, if backup::signed_in() { ", also in Google Drive" } else { "" })),
         };
         let both = found.is_ok();
@@ -213,7 +217,7 @@ impl App {
                 // saves that stay are backed up first, and those inside the game's folder are left where they are
                 let mut keep = keep;
                 if !saves_too && let Some(f) = &found {
-                    if !f.files.is_empty() { backup::run(Some(g.id), &Job::new("Backup")).map_err(|e| format!("Nothing was deleted, its saves could not be backed up: {e}"))?; }
+                    if !f.files.is_empty() { backup::run(Some(&[g.id]), &Job::new("Backup")).map_err(|e| format!("Nothing was deleted, its saves could not be backed up: {e}"))?; }
                     keep.extend(f.files.iter().filter(|p| manage::inside(p, &unit)).cloned());
                 }
                 let alone = keep.iter().all(|k| k.is_file());

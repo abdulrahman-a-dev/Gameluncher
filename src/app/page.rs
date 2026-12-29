@@ -129,8 +129,11 @@ impl App {
         if self.keep && self.s.keep_trailers && !trailer::kept(&dir) { let _ = self.net.send(Box::new(move || if let Err(e) = trailer::keep(&url, &dir, &crate::progress::Job::new(&format!("Trailer: {name}"))) { data::log(&format!("trailer of {name} was not kept: {e}")) })); }
     }
     /// A minimized window is silent.
+    /// Behind a running game: nothing plays, nothing moves, and work waits.
+    pub fn behind(&self) -> bool { self.playing && !self.awake && !self.driven }
     pub fn asleep(&mut self) {
-        if self.trailer == 3 && let Some(p) = &self.player { p.send(if self.away || self.inst.window().is_minimized() { Cmd::Pause } else { Cmd::Play }) }
+        crate::play::quiet(self.behind());
+        if self.trailer == 3 && let Some(p) = &self.player { p.send(if self.behind() || self.away || self.inst.window().is_minimized() { Cmd::Pause } else { Cmd::Play }) }
         self.tune();
     }
     fn art_high(&self) -> f32 { let h = self.size().1; match self.opens() { Opens::Side => 300., Opens::Pop => h * 0.6, _ => h } }

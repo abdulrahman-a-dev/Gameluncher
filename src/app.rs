@@ -60,7 +60,7 @@ struct App {
     /// A newer launcher that can be installed.
     newer: Option<crate::update::New>,
     /// In Settings: the answer that is asked twice, the action that waits for its key, and the space used.
-    sure: Option<(usize, usize)>, catching: Option<(usize, bool)>, used: String,
+    sure: Option<(usize, usize)>, catching: Option<(usize, bool)>, /** pictures, trailers, music, prepared copies */ used: Option<[u64; 4]>, /** the line whose list is open, and its label */ menu: Option<(usize, String)>, /** the new version is on its way */ updating: bool, /** a game that was started here runs */ playing: bool,
     lib: Library, games: Vec<Tile>, show: Show, add: add::Adding, edit: edit::Editing, fetching: std::collections::HashSet<u32>, popup: &'static str, popup_on: bool, said: u32, fresh_until: f64,
     rows: Rc<VecModel<Value>>, slices: Rc<VecModel<Value>>,
     sel: usize, query: String, count: usize,
@@ -589,6 +589,9 @@ fn make(def: &ComponentDefinition, old: Option<&ComponentInstance>) -> R<Compone
     on("page-wheel", Box::new(move |v| { let d = int(v); app(|a| a.scroll_page(-d * 1.6)); Value::Void }))?;
     on("set-to", Box::new(move |v| { let (l, k) = (int(v) as usize, int(&v[1..]) as usize); edit::later(move |a| a.answered(l, settings::Got::Pick(k))); Value::Void }))?;
     on("set-text", Box::new(move |v| { let l = int(v) as usize; if let Some(Value::String(t)) = v.get(1) { let t = t.to_string(); edit::later(move |a| a.answered(l, settings::Got::Text(t))) } Value::Void }))?;
+    on("menu-open", Box::new(move |v| { let (i, at) = (int(v) as usize, [1, 2, 3, 4].map(|n| int(&v[n..]))); app(|a| { a.menu_open(i, at); a.inst.window().request_redraw() }); Value::Void }))?;
+    on("menu-shut", Box::new(|_| { app(|a| { a.menu_shut(); a.inst.window().request_redraw() }); Value::Void }))?;
+    on("menu-pick", Box::new(move |v| { let k = int(v) as usize; edit::later(move |a| a.menu_pick(k)); Value::Void }))?;
     on("settings-to", Box::new(move |v| { let n = int(v) as usize; app(|a| a.settings_to(n)); Value::Void }))?;
     on("seen", Box::new(move |v| { let i = int(v) as usize; SEEN.with_borrow_mut(|s| s.push((i, matches!(v.get(1), Some(Value::Bool(true)))))); Value::Void }))?;
     on("find-songs", Box::new(|v| { if let Some(Value::String(t)) = v.first() { app(|a| a.find_songs(t)); } Value::Void }))?;
@@ -630,7 +633,7 @@ fn workers(n: usize) -> Jobs {
     let jobs = std::sync::Arc::new(std::sync::Mutex::new(jobs));
     for _ in 0..n {
         let jobs = jobs.clone();
-        std::thread::spawn(move || loop { let Ok(j) = jobs.lock().unwrap().recv() else { break }; j() });
+        std::thread::spawn(move || loop { let Ok(j) = jobs.lock().unwrap().recv() else { break }; crate::play::rest(); j() });
     }
     work
 }
@@ -683,7 +686,7 @@ pub fn run(settings: Option<Settings>) -> R<()> {
     for g in &mut lib.games { let c = crate::scan::clean_name(&g.name); if !c.is_empty() && c != g.name && g.dir.file_name().is_some_and(|d| d == g.name.as_str()) { g.name = c } }
     let sel = lib.games.iter().position(|x| x.name == s.selected).unwrap_or(0);
     let mut a = App {
-        s, keep, driven: arg("--drive"), g: g.clone(), inst, looks, theme: first.clone(), full: false, themes, calm: false, sharp: 1., away: false, within: String::new(), newer: None, sure: None, catching: None, used: String::new(), lib, games: vec![], show: Show::All, add: Default::default(), edit: Default::default(), fetching: Default::default(), popup: "", popup_on: false, said: 0, fresh_until: 0., rows: Default::default(), slices: Default::default(), sel, query: String::new(), count: 0,
+        s, keep, driven: arg("--drive"), g: g.clone(), inst, looks, theme: first.clone(), full: false, themes, calm: false, sharp: 1., away: false, within: String::new(), newer: None, sure: None, catching: None, used: None, menu: None, updating: false, playing: false, lib, games: vec![], show: Show::All, add: Default::default(), edit: Default::default(), fetching: Default::default(), popup: "", popup_on: false, said: 0, fresh_until: 0., rows: Default::default(), slices: Default::default(), sel, query: String::new(), count: 0,
         held: Held::default(), roll: 0., cloud: 0, cloud_round: 0, storage: Default::default(), last_pick: -9., fast_until: 0., fast: false, camera: Camera::default(), following: Follow::No, in_view: true, stood: None, wheel: false, mouse: (0., 0.), mouse_moved: false,
         picked_at: 0., quick: false, rims, lit: [-1; 3], lit_now: 0, slice_at: 0., slice_time: 0.55, slice_curve: EASE, slide_at: -9., slide_new: false, list_wide: 0., glide_until: 0., screen,
         page: Camera::default(), page_moves: false, page_b: false, page_shown: None, about_at: 0., about_id: None, about_rows: Default::default(), about_left: Default::default(), player_asked: false, closed_at: 0., launching: false,
@@ -709,7 +712,13 @@ pub fn run(settings: Option<Settings>) -> R<()> {
     a.first_look();
     a.played();
     a.jumps();
-    if keep && !a.driven && a.s.updates { a.look_for_update(false) }
+    if keep && !a.driven {
+        std::thread::spawn(crate::setup::tidy);
+        // Google Drive is asked again and again, GitHub every few hours
+        a.sync_on();
+        a.updates_on();
+        if arg("--updated") { a.say(concat!("Updated to version ", env!("CARGO_PKG_VERSION"))) }
+    }
     if keep && data::CRASHED.get() == Some(&true) { a.tell("The launcher crashed last time. Click here for the log.", "crash-log") }
     data::log(&format!("graphics card {gpu:.2} s, themes {:.2} s, ready to show after {:.2} s", read, start.elapsed().as_secs_f64()));
     a.inst.window().set_rendering_notifier(|s, _| match s {

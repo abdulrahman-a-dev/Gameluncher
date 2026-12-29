@@ -30,6 +30,8 @@ pub struct Game {
     pub collections: Vec<String>,
     /// Where its saves are backed up.
     pub backup: Backup,
+    /// The player chose that on this PC. Otherwise a game that another PC keeps in Google Drive is kept there from here too.
+    pub chosen: bool,
     /// The song that was chosen for it: its id on YouTube, and its title.
     pub music: Option<(String, String)>,
     /// Pictures were looked for, and everything that exists was reached.

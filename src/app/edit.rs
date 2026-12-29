@@ -200,13 +200,12 @@ impl App {
     /// Settings > Pictures: for all games at once.
     pub fn sharpen_lines(&self) -> Vec<super::settings::Line> {
         use super::settings::{button, choice, switch};
-        let what = "Real-ESRGAN draws the missing detail on your own graphics card. Small covers and backgrounds then look sharp instead of blurry.";
-        if !SHARPENER.here() { return vec![button("Sharpen blurry pictures", &format!("{what} A free program from github.com/xinntao ({} MB). Turning it on sharpens the small pictures of all games. For one picture only, use Edit on that game.", SHARPENER.mb), "Download and turn on", |a| a.with_tool(&SHARPENER, |a| { a.s.sharpen = true; a.save(); a.sharpen_all(true) }))] }
+        if !SHARPENER.here() { return vec![button("Sharpen them", &format!("Downloads Real-ESRGAN, {} MB", SHARPENER.mb), "Turn on", |a| a.with_tool(&SHARPENER, |a| { a.s.sharpen = true; a.save(); a.sharpen_all(true) }))] }
         let n = |k: Kind| { let f = (0..self.lib.games.len()).map(|i| self.files(i)).filter(|f| f.path(k).is_some()).collect::<Vec<_>>(); (f.iter().filter(|f| f.before(k).is_some()).count(), f.len()) };
         let ((c, of_c), (b, of_b)) = (n(Kind::Cover), n(Kind::Back));
         vec![
-            switch("Sharpen blurry pictures by itself", &format!("{what} {}", if self.s.sharpen { "On: this covers all games, also ones you add later. Pictures that are already large enough are left alone." } else { "Off: pictures stay as they were downloaded. You can still sharpen a single one in Edit on its game." }), self.s.sharpen, |a, on| { a.s.sharpen = on; if on { a.sharpen_all(true) } }),
-            choice("Sharpened now", &format!("{c} of {of_c} covers and {b} of {of_b} backgrounds. Edit on a game shows which of its pictures are. \"Undo all\" brings back every original and turns the switch above off."), ["Sharpen all small ones once", "Undo all"], -1, |a, k| if k == 0 { a.sharpen_all(true) } else { a.s.sharpen = false; a.sharpen_none() }).wide(),
+            switch("Sharpen them by itself", "", self.s.sharpen, |a, on| { a.s.sharpen = on; if on { a.sharpen_all(true) } }),
+            choice("Sharpened now", &format!("{c} of {of_c} covers, {b} of {of_b} backgrounds"), ["Sharpen all", "Undo all"], -1, |a, k| if k == 0 { a.sharpen_all(true) } else { a.s.sharpen = false; a.sharpen_none() }),
         ]
     }
     /// Every original comes back.
@@ -228,14 +227,10 @@ impl App {
         let (Some(i), Some(&k)) = (self.at(self.edit.id), TABS.get(self.edit.tab)) else { return String::new() };
         let (f, what) = (self.files(i), k.name_to_read());
         let size = |p: Option<PathBuf>| p.and_then(|p| art::Files::size_of(&p)).map(|(w, h)| format!("{w} × {h}"));
-        let Some(now) = size(f.path(k)) else { return format!("This game has no {what} yet. Choose one below.") };
-        if let Some(old) = size(f.before(k)) { return format!("The {what} in use is sharpened: it was {old} and was redrawn as {now}. \"Undo sharpening\" brings the original back.") }
-        if self.edit.sharpening == Some(self.edit.id) { return format!("Redrawing this {what}. This takes a few seconds.") }
-        format!("The {what} in use is the original, {now}, not sharpened.{}", match k {
-            Kind::Logo => "",
-            _ if f.small(k, self.screen.1) => " It is small for your screen and may look blurry. The button below sharpens only this one picture.",
-            _ => " It is large enough for your screen.",
-        })
+        let Some(now) = size(f.path(k)) else { return format!("No {what} yet") };
+        if let Some(old) = size(f.before(k)) { return format!("Sharpened, from {old} to {now}") }
+        if self.edit.sharpening == Some(self.edit.id) { return "Sharpening".into() }
+        if k != Kind::Logo && f.small(k, self.screen.1) { format!("{now}, small for this screen") } else { now }
     }
     /// Every cover and background that is too small for this screen.
     fn sharpen_all(&mut self, loud: bool) {
@@ -246,6 +241,7 @@ impl App {
             if todo.is_empty() { if loud { later(|a| a.say("No picture is too small for your screen")) } return }
             let (job, mut bad) = (Job::steps("Making pictures sharper", todo.len(), "pictures"), 0);
             for (id, f, k) in &todo {
+                crate::play::rest();
                 if let Err(e) = f.sharpen(*k) { bad += 1; data::log(&format!("sharper {}: {e}", k.name())) }
                 job.step();
                 let id = *id;
@@ -318,7 +314,7 @@ impl App {
         self.set("pics", Value::Model(ModelRc::from(self.edit.rows.clone())));
         self.set("edit-tab", num(self.edit.tab as f32));
         let story = self.pic_story();
-        self.set("edit-note", Value::String(if self.edit.tab == GAME { "Every change is kept at once." } else if self.edit.tab == SAVES { "Only about this game. Settings > Backup shows all of them." } else if self.edit.tab == MUSIC { "Search YouTube, listen, and choose the one to download." } else { &story }.into()));
+        self.set("edit-note", Value::String(if self.edit.tab < MUSIC { &story } else { "" }.into()));
         self.set("steam-matches", add::texts(self.edit.matches.iter().map(|m| m.1.clone())));
         let page = self.at(self.edit.id).and_then(|i| self.lib.games[i].steam).map_or("Not matched with a game on Steam".into(), |id| format!("Steam game {id}"));
         self.set("steam-page", Value::String(page.into()));

@@ -1,6 +1,7 @@
 //! Play: the launch animation, and what comes back when the game has ended.
 use super::*;
 use crate::{play, playnite, scan::same_name};
+use std::sync::atomic::Ordering::SeqCst;
 
 impl App {
     pub fn play(&mut self) {
@@ -13,6 +14,8 @@ impl App {
         if self.keep && play::sessions().1.contains(&g.id) { return self.say(&format!("{} is already running", g.name)) }
         if self.storage.busy == Some(g.id) { return self.say(&format!("Wait until {} is done", g.name)) }
         let (id, keep) = (g.id, self.keep);
+        // first this, then the question: whoever puts a save in place does it the other way round
+        if keep { play::STARTING.store(true, SeqCst); if self.wait_for_save(id) { return play::STARTING.store(false, SeqCst) } }
         self.launching = true;
         self.held.clear();
         if let Some(p) = &self.player { p.send(Cmd::Pause) }
@@ -38,6 +41,8 @@ impl App {
     }
     fn launched(&mut self, on: bool) {
         self.launching = false;
+        play::STARTING.store(false, SeqCst);
+        self.playing = on && self.keep;
         self.tune();
         if on && self.keep && self.s.while_playing == 0 { saves::NO_BACKUP.store(true, std::sync::atomic::Ordering::Relaxed); let _ = slint::quit_event_loop(); return }
         self.set("launch", num(0.));
@@ -55,7 +60,9 @@ impl App {
     /// Adds the time played since last asked. A game that ended just now is shown.
     pub fn played(&mut self) {
         if !self.keep { return }
-        let (over, _) = play::sessions();
+        let (over, on) = play::sessions();
+        self.playing = !on.is_empty();
+        self.asleep();
         let mut back = None;
         for (file, s) in &over {
             if let Some(i) = self.at(s.game) {

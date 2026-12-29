@@ -237,6 +237,7 @@ Closing plays the same thing backwards in 560 ms, ending on the same slice.
 
 ## 9b. Settings and customization
 The owner asked for more settings, more customization and more of everything. Everything marked here beyond the mockup is **proposed**: build it, keep each default equal to the mockup, and show the owner.
+**No explanations on the screen; things that belong together stand together, and names say what they do** (owner, 2026-12-29). A drop-down is a real menu over the page, it never pushes lines apart.
 One pop-up like today's, with sections down the left side. Every change shows at once, no Save button. Each section has "Reset to default".
 
 | Section | Settings (default) |
@@ -259,7 +260,8 @@ Added while building (proposed): Settings also has "Speed of movements" 50 to 15
 
 ## 9c. Being an app (proposed unless marked)
 - Built: the exe is its own installer. `release.ps1` makes `dist\Gameluncher-Setup.exe` with all files inside; started under that name, or without its files beside it, it installs into `%LOCALAPPDATA%\Programs\Gameluncher`. `--uninstall` asks, asks again about the library (No is the default) and touches nothing it did not make. Not signed, so Windows warns the first time.
-- Updates: from the releases of the GitHub repository named as `repository` in Cargo.toml. **None is named yet**, so the launcher does not look and shows no update lines. A new version is used only if its SHA-256 matches the one GitHub gives.
+- Updates (owner, 2026-12-29): from the releases of the GitHub repository named as `repository` in Cargo.toml, looked for at the start and every 6 hours. **Update** in the bar downloads the new version while the launcher goes on; its installer then closes the launcher, takes its place and opens it again. The version before and the downloaded installer are deleted. If something fails, the old version stays and comes back. A new version is used only if its SHA-256 matches the one GitHub gives.
+- The repository is public: files of a private one can only be downloaded by people who were invited (owner: private only if friends can download without that).
 - One `.exe` with its own icon, an installer for one user without administrator rights, and an uninstaller that asks before removing the library.
 - Only one copy runs; starting it again brings the window forward.
 - Remembers window size, position, mode, theme and the selected game.
@@ -402,16 +404,17 @@ A card at the top right for each thing that is downloaded or worked on (owner, 2
 Owner, 2026-12-29: saves and library, on this PC and in the player's own Google Drive. (`src/backup.rs`)
 - **Ludusavi** finds the saves (26 of the owner's 38 games, 477 MB, 17 s); the last 5 of each game stay. **rclone** copies to Google Drive.
 - After every game and when the launcher closes, once turned on (off). The library as one zip a day, the last ten stay.
-- **On this PC by default; online is off and turned on per game** (owner, 2026-12-29). Each time such a game closes, its copy in Google Drive is replaced by the newest one (rclone `sync` of that one folder; what it replaces stays 30 days in Drive's trash). Nothing is sent for a game that has no backup on this PC. Games that went online by themselves before count as "Only this PC"; what is in Drive stays until the player deletes it.
+- **On this PC by default; online is off and turned on per game** (owner, 2026-12-29). Each time such a game closes, its copy in Google Drive is replaced by the newest one (rclone `sync` of that one folder; what it replaces stays 30 days in Drive's trash). Nothing is sent for a game that has no backup on this PC. Games that went online by themselves before count as "This PC", and say so even while an old copy is in Drive; that copy stays until the player deletes it.
+- **The same save on every PC** (owner, 2026-12-29): for games set to Google Drive, Drive is asked at the start and every 5 minutes. A newer save from another PC takes the place of the one here, which is kept. If both PCs were played since they last agreed, nothing is replaced: the player chooses, and the other save stays in the list. **Nothing of this happens while any game runs.** Pressing Play while a newer save is on its way waits for it, 15 seconds at most.
 - **"Save current state"** (owner, 2026-12-29): the player names it, any number, in `backups/named`, on this PC only. No automatic backup and no "Delete its backups" touches them.
 - **A small cloud on each game's page, beside the playtime** (owner, 2026-12-29): a tick for "In Google Drive", an X for not, with the reason in two or three words; the X is red when something should be there and is not. A click opens **Edit > Saves**: what is backed up where and when, whether this game goes to the PC and Google Drive, only the PC, or never, going back to an older save, and deleting its backups here or there.
-- What is known about each game is in `backup.json`. Two entries of one game share their saves; the stricter choice counts. "Only this PC" and "Never" leave what is already there.
+- What is known about each game is in `backup.json`. Two entries of one game share their saves; the stricter choice counts. "This PC" and "Never" leave what is already there.
 - Going back to an older save: what it replaces is first kept in `before-restore`; if that fails nothing is replaced. An "Undo" button then brings it back.
-- Settings > Backup lists every game with the same choice.
+- Settings > Backup lists every game with the same choice, those in the same place together.
 - Google asks on its own page. The launcher only sees files it made itself. The answer is kept by Windows, never in our files. The owner's Google ID and secret are built into the app, so everybody only presses **Sign in** (owner, 2026-12-29). `release.ps1` reads them from where this PC's launcher keeps them; they are never in the repository. A build without them asks each player for their own: paste client ID and secret, press **Connect**, no Enter. The launcher asks Google whether the two are right. If so the boxes turn into a line "They work", the browser opens for the account, and the line says "Connected" only after Google Drive itself answered. If not, it says which one is wrong. A button opens a step by step page (`docs/google-id.html`).
 - Removing the launcher together with the library forgets the Google sign-in, but leaves the folder `backups`.
 - While a backup goes to Google Drive a small cloud shows at the top right; it turns into a tick when it is there, or says that it did not get there.
-- **The launcher deletes nothing in Google Drive by itself**: an empty new PC must not empty the only copy. Only the player does, asked twice: "Delete with all saves" below, and "Delete its backups" in Edit > Saves, which also sets that game to "Only this PC".
+- **The launcher deletes nothing in Google Drive by itself**: an empty new PC must not empty the only copy. Only the player does, asked twice: "Delete with all saves" below, and "Delete its backups" in Edit > Saves, which also sets that game to "This PC".
 
 ### Storage
 Owner, 2026-12-29. Settings > Storage shows what each game, trailer and music file takes, and the room on each drive with a game folder. (`src/manage.rs`, `src/app/storage.rs`)
@@ -500,7 +503,7 @@ Suggested crates (proposed, check current versions): `slint`, `slint-interpreter
 5. Play, watcher, playtime, Playnite copy. (built 2026-12-28; the Playnite reader found 30 games in a copy of the owner's library, 21 with hours. Playnite must be closed while its hours are copied)
 6. Trailers with sound, descriptions, music search, listening and download. (built 2026-12-28; **yt-dlp itself is not tested**: it is not on the owner's PC, a stand-in answered instead)
 7. All settings and customization (9b), app behavior (9c). (built 2026-12-28; **not tested by hand yet**: a real controller with vibration and changed buttons, the tray icon, starting with Windows. All text is still in the code where it is used, not in one place for translation)
-8. Theme guide, installer, updates, polish. (built 2026-12-28: `docs/theme-guide.txt`, whose example a test loads as the starter theme; `release.ps1`; install, update over a running launcher and removal tested in a throwaway folder. Open: a GitHub repository for updates, the Slint license question in section 11, and downloading a real update, which needs a release)
+8. Theme guide, installer, updates, polish. (built 2026-12-28: `docs/theme-guide.txt`, whose example a test loads as the starter theme; `release.ps1`; install, update over a running launcher and removal tested in a throwaway folder. Open: the Slint license question in section 11, which comes before the first release, and an update from one real release to the next)
 
 Each step ends with something the owner can open and try, committed in git. Compare each screen with its picture in `docs/shots/`, and each movement with the mockup, before calling it done. The mockup is done only when the owner says so: motion is judged by eye, so show it, do not just report numbers.
 

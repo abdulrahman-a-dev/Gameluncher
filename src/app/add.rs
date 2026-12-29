@@ -42,6 +42,7 @@ impl App {
         self.set("popup-on", Value::Bool(true));
     }
     pub fn close_popup(&mut self) {
+        self.menu_shut();
         if !std::mem::take(&mut self.popup_on) { return }
         let f = self.before.pop().unwrap_or_default();
         self.focus(&f);
@@ -82,6 +83,7 @@ impl App {
             "back" => self.go_back(),
             "favorite" => self.favorite(),
             "saves" => self.open_saves(at),
+            w if w.starts_with("saves-") => if let Some(i) = w[6..].parse().ok().and_then(|id| self.at(id)) { let (w, h) = self.size(); self.select(i); self.open_saves([w / 2., h / 2.]) },
             "hide" => self.hide(),
             "trailer" => self.trailer_on_off(),
             "about" => self.to_about(),

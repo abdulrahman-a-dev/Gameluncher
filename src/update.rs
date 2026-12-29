@@ -3,7 +3,7 @@ use crate::{data, net, setup};
 use std::path::PathBuf;
 use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct New { pub version: String, url: String, sha256: String }
 
 fn repo() -> Option<&'static str> { env!("CARGO_PKG_REPOSITORY").strip_prefix("https://github.com/").map(|r| r.trim_end_matches('/')) }
@@ -57,6 +57,12 @@ mod tests {
     fn github_answers() {
         let v = net::json("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest", "").unwrap();
         let a = &v["assets"][0];
+        // and does downloading one work, with the check at the end?
+        let exe = v["assets"].as_array().unwrap().iter().find(|a| a["name"] == "yt-dlp.exe").unwrap();
+        let mut n = New { version: "1".into(), url: exe["browser_download_url"].as_str().unwrap().into(), sha256: exe["digest"].as_str().unwrap()[7..].into() };
+        assert_eq!(std::fs::metadata(fetch(&n).unwrap()).unwrap().len(), exe["size"].as_u64().unwrap());
+        n.sha256 = "0".repeat(64);
+        assert!(fetch(&n).is_err(), "a file that is not the described one is never started");
         assert!(!number(v["tag_name"].as_str().unwrap()).is_empty() && a["digest"].as_str().unwrap().starts_with("sha256:") && a["browser_download_url"].as_str().unwrap().starts_with("https://github.com/"));
     }
 }

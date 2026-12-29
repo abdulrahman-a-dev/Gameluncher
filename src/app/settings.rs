@@ -3,10 +3,10 @@ use super::*;
 use crate::{art, shell, update};
 
 pub enum Got { Pick(usize), Text(String) }
-enum Kind { /** the answers, and which one it is now */ Choice(Vec<String>, i32), /** less, the value, more */ Step(String), Text(String), /** known while it is typed, for a button beside it; true: shown as dots */ Paste(String, bool) }
-pub struct Line { label: String, note: String, kind: Kind, /** answers below the words */ wide: bool, /** this answer is asked twice */ risky: Option<usize>, /** the answers are a list that opens */ drop: bool, picture: Option<Image>, act: Box<dyn Fn(&mut App, Got)> }
+enum Kind { /** the answers, and which one it is now */ Choice(Vec<String>, i32), /** less, the value, more */ Step(String), Text(String), /** known while it is typed, for a button beside it; true: shown as dots */ Paste(String, bool), /** the title of the lines below it */ Head }
+pub struct Line { label: String, note: String, kind: Kind, /** answers below the words */ wide: bool, /** this answer is asked twice */ risky: Option<usize>, /** the answers are a list that opens */ drop: bool, /** buttons beside a field, and what it says while it is empty */ beside: Vec<String>, hint: String, picture: Option<Image>, act: Box<dyn Fn(&mut App, Got)> }
 impl Line {
-    fn new(label: &str, note: &str, kind: Kind, act: impl Fn(&mut App, Got) + 'static) -> Self { Self { label: label.into(), note: note.into(), kind, wide: false, risky: None, drop: false, picture: None, act: Box::new(act) } }
+    fn new(label: &str, note: &str, kind: Kind, act: impl Fn(&mut App, Got) + 'static) -> Self { Self { label: label.into(), note: note.into(), kind, wide: false, risky: None, drop: false, beside: vec![], hint: String::new(), picture: None, act: Box::new(act) } }
     pub fn wide(mut self) -> Self { self.wide = true; self }
     pub fn drop(mut self) -> Self { self.drop = true; self }
     /// Every answer is asked twice.
@@ -24,6 +24,10 @@ pub fn info(label: &str, note: &str) -> Line { choice(label, note, [""; 0], -1, 
 pub fn switch(label: &str, note: &str, on: bool, act: impl Fn(&mut App, bool) + 'static) -> Line { choice(label, note, [if on { "On" } else { "Off" }], -1, move |a, _| act(a, !on)) }
 /// Hears every change at once, so it needs no Enter. It must not dress the lines: the player is still typing.
 pub fn paste(label: &str, note: &str, now: &str, dots: bool, act: impl Fn(&mut App, String) + 'static) -> Line { Line::new(label, note, Kind::Paste(now.into(), dots), move |a, g| if let Got::Text(t) = g { act(a, t) }) }
+/// A field with a button beside it. Hears every change like `paste`, and the button as `Got::Pick`.
+pub fn field(label: &str, hint: &str, now: &str, word: &str, act: impl Fn(&mut App, Got) + 'static) -> Line { let mut l = Line::new(label, "", Kind::Paste(now.into(), false), act); (l.beside, l.hint) = (vec![word.into()], hint.into()); l }
+/// What the lines below it have in common.
+pub fn head(label: &str) -> Line { Line::new(label, "", Kind::Head, |_, _| {}) }
 /// `act` gets -1 or 1.
 pub fn step(label: &str, note: &str, now: String, act: impl Fn(&mut App, f64) + 'static) -> Line { Line::new(label, note, Kind::Step(now), move |a, g| if let Got::Pick(k) = g { act(a, if k == 0 { -1. } else { 1. }) }) }
 pub fn text(label: &str, note: &str, now: &str, act: impl Fn(&mut App, String) + 'static) -> Line { Line::new(label, note, Kind::Text(now.into()), move |a, g| if let Got::Text(t) = g { act(a, t) }) }
@@ -37,100 +41,99 @@ const HUES: [(&str, i32); 9] = [("From each cover", -1), ("Blue", 210), ("Teal",
 /// The sections: name, lines, and what "Reset to default" puts back.
 type Part = (&'static str, fn(&App) -> Vec<Line>, Option<fn(&mut Settings, Settings)>);
 pub(super) const PARTS: &[Part] = &[
+    ("Themes", App::theme_lines, None),
     ("Look", App::look_lines, Some(|s, d| {
-        (s.theme_normal, s.theme_full, s.edge, s.accent, s.cover, s.row) = (d.theme_normal, d.theme_full, d.edge, d.accent, d.cover, d.row);
-        (s.names, s.hours, s.blur, s.dark, s.size) = (d.names, d.hours, d.blur, d.dark, d.size)
+        (s.edge, s.accent, s.cover, s.row, s.names, s.hours, s.blur, s.dark, s.size) = (d.edge, d.accent, d.cover, d.row, d.names, d.hours, d.blur, d.dark, d.size);
+        (s.speed, s.calm, s.shine, s.orbit, s.camera) = (d.speed, d.calm, d.shine, d.orbit, d.camera)
     })),
-    ("Motion", App::motion_lines, Some(|s, d| (s.speed, s.calm, s.shine, s.orbit, s.camera) = (d.speed, d.calm, d.shine, d.orbit, d.camera))),
-    ("Sound", App::sound_lines, Some(|s, d| (s.trailer_volume, s.muted, s.music, s.music_volume, s.clicks) = (d.trailer_volume, d.muted, d.music, d.music_volume, d.clicks))),
-    ("Trailers and music", App::trailer_lines, Some(|s, d| (s.trailers, s.trailer_delay, s.keep_trailers, s.hover_music, s.hover_trailer) = (d.trailers, d.trailer_delay, d.keep_trailers, d.hover_music, d.hover_trailer))),
+    ("Music and trailers", App::media_lines, Some(|s, d| {
+        (s.trailer_volume, s.muted, s.music, s.music_volume, s.clicks) = (d.trailer_volume, d.muted, d.music, d.music_volume, d.clicks);
+        (s.trailers, s.trailer_delay, s.keep_trailers, s.hover_music, s.hover_trailer) = (d.trailers, d.trailer_delay, d.keep_trailers, d.hover_music, d.hover_trailer)
+    })),
+    ("Controls", App::control_lines, Some(|s, d| (s.icons, s.repeat_after, s.repeat_every, s.rumble, s.keys, s.pads) = (d.icons, d.repeat_after, d.repeat_every, d.rumble, d.keys, d.pads))),
     ("Library", App::library_lines, Some(|s, d| (s.look_at_start, s.sort) = (d.look_at_start, d.sort))),
     ("Pictures", App::picture_lines, Some(|s, d| s.grid_first = d.grid_first)),
     ("Backup", App::backup_lines, None),
     ("Storage", App::storage_lines, None),
-    ("Controls", App::control_lines, Some(|s, d| (s.icons, s.repeat_after, s.repeat_every, s.rumble, s.keys, s.pads) = (d.icons, d.repeat_after, d.repeat_every, d.rumble, d.keys, d.pads))),
-    ("App", App::app_lines, Some(|s, d| (s.starts, s.pad_full, s.tray, s.while_playing, s.updates) = (d.starts, d.pad_full, d.tray, d.while_playing, d.updates))),
-    ("Themes", App::theme_lines, None),
+    ("App", App::app_lines, Some(|s, d| (s.starts, s.pad_full, s.tray, s.while_playing) = (d.starts, d.pad_full, d.tray, d.while_playing))),
     ("About", App::about_lines, None),
 ];
 
 impl App {
     fn look_lines(&self) -> Vec<Line> {
-        let theme = |label, full: bool, now: &str| {
-            let t = self.themes_for(full);
-            let at = t.iter().position(|x| x.0 == now).map_or(-1, |n| n as i32);
-            choice(label, "", t.iter().map(|x| x.1.clone()).collect::<Vec<_>>(), at, move |a, k| *(if full { &mut a.s.theme_full } else { &mut a.s.theme_normal }) = t[k].0.clone()).drop()
-        };
         vec![
-            theme("Theme in normal mode", false, &self.s.theme_normal), theme("Theme in full screen", true, &self.s.theme_full),
-            choice("Light around the selected game", "Glow in full screen", ["Light", "Spill", "Combined"], self.s.edge as i32, |a, k| a.s.edge = k as u8),
-            choice("Accent color", "Play, chosen buttons and hours", HUES.map(|h| h.0), HUES.iter().position(|h| h.1 == self.s.accent).map_or(-1, |n| n as i32), |a, k| a.s.accent = HUES[k].1).wide(),
-            step("Size of everything", "On top of what Windows is set to", percent(self.s.size), |a, by| a.s.size = go(a.s.size, by * 0.1, 0.8, 1.5)),
-            step("Covers in the grid", "Glow in normal mode: the least width of a cover", format!("{:.0} px", self.s.cover), |a, by| a.s.cover = go(a.s.cover, by * 10., 120., 300.)),
-            step("Covers in the row", "Glow in full screen", format!("{:.0} px", self.s.row), |a, by| a.s.row = go(a.s.row, by * 10., 150., 300.)),
-            switch("Names under covers", "", self.s.names, |a, on| a.s.names = on), switch("Hours in the list", "Under covers, on the open slice, below a name", self.s.hours, |a, on| a.s.hours = on),
-            step("Background blur", "Glow in normal mode", format!("{:.0} px", self.s.blur), |a, by| a.s.blur = go(a.s.blur, by * 10., 10., 100.)),
-            step("Background darkness", "Glow in normal mode", percent(self.s.dark), |a, by| a.s.dark = go(a.s.dark, by * 0.04, 0.2, 0.96)),
+            head("Everywhere"),
+            choice("Accent color", "", HUES.map(|h| h.0), HUES.iter().position(|h| h.1 == self.s.accent).map_or(-1, |n| n as i32), |a, k| a.s.accent = HUES[k].1).drop(),
+            step("Size of everything", "", percent(self.s.size), |a, by| a.s.size = go(a.s.size, by * 0.1, 0.8, 1.5)),
+            switch("Names of games", "", self.s.names, |a, on| a.s.names = on), switch("Hours played", "", self.s.hours, |a, on| a.s.hours = on),
+            head("Movement"),
+            step("Speed", "", percent(self.s.speed), |a, by| a.s.speed = go(a.s.speed, by * 0.1, 0.5, 1.5)),
+            choice("Scrolling", "", ["Soft", "Normal", "Quick"], self.s.camera as i32, |a, k| a.s.camera = k as u8),
+            choice("Reduce motion", "", ["Like Windows", "On", "Off"], match self.s.calm { None => 0, Some(true) => 1, _ => 2 }, |a, k| a.s.calm = [None, Some(true), Some(false)][k]),
+            head("Glow in a window"),
+            step("Size of covers", "", format!("{:.0} px", self.s.cover), |a, by| a.s.cover = go(a.s.cover, by * 10., 120., 300.)),
+            step("Background blur", "", format!("{:.0} px", self.s.blur), |a, by| a.s.blur = go(a.s.blur, by * 10., 10., 100.)),
+            step("Background darkness", "", percent(self.s.dark), |a, by| a.s.dark = go(a.s.dark, by * 0.04, 0.2, 0.96)),
+            head("Glow in full screen"),
+            step("Size of covers", "", format!("{:.0} px", self.s.row), |a, by| a.s.row = go(a.s.row, by * 10., 150., 300.)),
+            choice("Light around the game", "", ["Light", "Spill", "Combined"], self.s.edge as i32, |a, k| a.s.edge = k as u8),
+            switch("Light crosses the cover", "", self.s.shine, |a, on| a.s.shine = on),
+            switch("Light keeps circling", "", self.s.orbit, |a, on| a.s.orbit = on),
         ]
     }
-    fn motion_lines(&self) -> Vec<Line> {
+    fn media_lines(&self) -> Vec<Line> {
+        let (note, word) = match &self.tunes.all { Some((n, of, _)) => (format!("{n} of {of} games"), "Stop"), None => (String::new(), "Download") };
         vec![
-            step("Speed of movements", "", percent(self.s.speed), |a, by| a.s.speed = go(a.s.speed, by * 0.1, 0.5, 1.5)),
-            choice("Reduce motion", "Only short fades, nothing moves", ["Like Windows", "On", "Off"], match self.s.calm { None => 0, Some(true) => 1, _ => 2 }, |a, k| a.s.calm = [None, Some(true), Some(false)][k]),
-            choice("Scrolling", "How the list follows the selected game", ["Soft", "Normal", "Quick"], self.s.camera as i32, |a, k| a.s.camera = k as u8),
-            switch("Light crosses the cover", "Glow in full screen, once for each game", self.s.shine, |a, on| a.s.shine = on),
-            switch("Light keeps circling", "Glow in full screen", self.s.orbit, |a, on| a.s.orbit = on),
-        ]
-    }
-    fn sound_lines(&self) -> Vec<Line> {
-        vec![
-            switch("Trailer sound", "The speaker on an open game does the same", !self.s.muted, |a, on| a.s.muted = !on),
-            step("Trailer volume", "", percent(self.s.trailer_volume), |a, by| a.s.trailer_volume = go(a.s.trailer_volume, by * 0.1, 0.1, 1.)),
-            switch("Game music", "Plays softly while a game is open", self.s.music, |a, on| a.s.music = on),
-            step("Music volume", "", percent(self.s.music_volume), |a, by| a.s.music_volume = go(a.s.music_volume, by * 0.1, 0.1, 1.)),
-            switch("Small sounds", "When you move to a game or open something", self.s.clicks, |a, on| a.s.clicks = on),
-        ]
-    }
-    fn trailer_lines(&self) -> Vec<Line> {
-        let (note, word) = match &self.tunes.all { Some((n, of, _)) => (format!("{n} of {of} games done"), "Stop"), None => ("Saved on your PC. A trailer takes about 100 MB".into(), "Download all") };
-        vec![
-            switch("Trailers", "Play behind an open game", self.s.trailers, |a, on| a.s.trailers = on),
-            switch("Full screen: music while choosing", "The music of the game you rest on, without opening it", self.s.hover_music, |a, on| a.s.hover_music = on),
-            switch("Full screen: trailer while choosing", "Its trailer plays behind the list, without opening it", self.s.hover_trailer, |a, on| a.s.hover_trailer = on),
-            step("Wait before a trailer starts", "", format!("{} s", self.s.trailer_delay), |a, by| a.s.trailer_delay = go(a.s.trailer_delay, by * 0.5, 0.5, 5.)),
-            choice("Trailers come from", "Kept ones play without internet", ["The internet", "This PC, once seen"], self.s.keep_trailers as i32, |a, k| a.s.keep_trailers = k == 1),
-            button("Trailers and music for every game", &note, word, App::download_all),
+            head("Music"),
+            switch("Music", "", self.s.music, |a, on| a.s.music = on),
+            step("Volume", "", percent(self.s.music_volume), |a, by| a.s.music_volume = go(a.s.music_volume, by * 0.1, 0.1, 1.)),
+            switch("Play while choosing in full screen", "", self.s.hover_music, |a, on| a.s.hover_music = on),
+            head("Trailers"),
+            switch("Trailers", "", self.s.trailers, |a, on| a.s.trailers = on),
+            switch("Sound", "", !self.s.muted, |a, on| a.s.muted = !on),
+            step("Volume", "", percent(self.s.trailer_volume), |a, by| a.s.trailer_volume = go(a.s.trailer_volume, by * 0.1, 0.1, 1.)),
+            step("Start after", "", format!("{} s", self.s.trailer_delay), |a, by| a.s.trailer_delay = go(a.s.trailer_delay, by * 0.5, 0.5, 5.)),
+            switch("Play while choosing in full screen", "", self.s.hover_trailer, |a, on| a.s.hover_trailer = on),
+            switch("Keep watched trailers on this PC", "", self.s.keep_trailers, |a, on| a.s.keep_trailers = on),
+            head("Every game"),
+            button("All trailers and music", &note, word, App::download_all),
+            head("Launcher"),
+            switch("Small sounds", "", self.s.clicks, |a, on| a.s.clicks = on),
         ]
     }
     fn library_lines(&self) -> Vec<Line> {
-        let paths = |v: &[PathBuf]| v.iter().map(|p| format!("{}   ×", p.display())).collect::<Vec<_>>();
-        let (n, hidden) = (self.lib.folders.len(), self.lib.games.iter().filter(|g| g.hidden).count());
-        let mut v = vec![
-            info("How games are found", "Steam games are read from Steam's own list of what is installed on this PC. You don't sign in, and they start through Steam. For all other games, the launcher looks in the game folders below for the file that starts each one."),
-            info("Epic, GOG and other stores", "Their lists are not read. Add the folder where a store installs its games, and they are found like any other game. They start directly, without the store's app, so a game that insists on that app may not start."),
-            choice("Game folders", "Every folder inside one of these counts as a game. A click takes one off the list. Its games stay in the library.", paths(&self.lib.folders).into_iter().chain(["Add a folder".into(), "Look for new games".into()]), -1, move |a, k| match k {
-                k if k < n => { let p = a.lib.folders[k].clone(); a.folder(p, false) }
-                k if k == n => a.choose_path(true, |a, p| { a.folder(p, true); a.dress_settings() }),
-                _ => { let (w, h) = a.size(); a.action("add", [w / 2., h / 2.]) }
-            }).wide(),
-            info("How a game gets its pictures and description", "From its page on Steam, even if you got it elsewhere. Steam's list gives the page number, or a small file in the game's folder does (steam_appid.txt or steam_emu.ini). Without either, the Steam store is searched for exactly its name, then without the last one or two words, because folder names often have extra ones. If it is wrong or missing, press \"Wrong game?\" in Edit on that game."),
-            switch("Look for new games at every start", "New ones are shown to you first. Nothing is added without asking.", self.s.look_at_start, |a, on| a.s.look_at_start = on),
-            choice("Sort by", "", ["Last played", "Name", "Playtime"], self.s.sort as i32, |a, k| a.s.sort = [Sort::Played, Sort::Name, Sort::Playtime][k]),
-            button("Playtime from Playnite", "Copies your hours once, for games with the same name or Steam page. Playnite stays unchanged, and has to be closed.", "Copy playtime", App::copy_playnite),
-        ];
-        if hidden > 0 { v.push(button("Hidden games", &format!("{hidden} hidden"), "Show them", |a| { a.close_popup(); if a.show != Show::Hidden { a.show(Show::Hidden) } })) }
-        if !self.lib.ignored.is_empty() { v.push(choice("Left out", "Not offered as new games. A click offers one again.", paths(&self.lib.ignored), -1, |a, k| { a.lib.ignored.remove(k); a.look_for_games() }).wide()) }
+        let mut v = vec![head("Game folders")];
+        for p in self.lib.folders.iter().cloned() { v.push(button(&p.display().to_string(), "", "Remove", move |a| a.folder(p.clone(), false))) }
+        v.push(button("Another folder", "", "Add", |a| a.choose_path(true, |a, p| { a.folder(p, true); a.dress_settings() })));
+        v.push(head("New games"));
+        v.push(switch("Look at every start", "", self.s.look_at_start, |a, on| a.s.look_at_start = on));
+        v.push(button("Look for new games", "", "Look now", |a| { let (w, h) = a.size(); a.action("add", [w / 2., h / 2.]) }));
+        if !self.lib.ignored.is_empty() {
+            v.push(head("Left out"));
+            for (k, p) in self.lib.ignored.iter().enumerate() { v.push(button(&p.display().to_string(), "", "Offer again", move |a| { if k < a.lib.ignored.len() { a.lib.ignored.remove(k); } a.look_for_games() })) }
+        }
+        v.push(head("Games"));
+        v.push(choice("Sort by", "", ["Last played", "Name", "Playtime"], self.s.sort as i32, |a, k| a.s.sort = [Sort::Played, Sort::Name, Sort::Playtime][k]));
+        let hidden = self.lib.games.iter().filter(|g| g.hidden).count();
+        if hidden > 0 { v.push(button("Hidden games", &hidden.to_string(), "Show", |a| { a.close_popup(); if a.show != Show::Hidden { a.show(Show::Hidden) } })) }
+        v.push(button("Hours from Playnite", "", "Copy", App::copy_playnite));
         v
     }
     fn picture_lines(&self) -> Vec<Line> {
         let first = |label, n: usize| choice(label, "", ["Steam first", "SteamGridDB first"], self.s.grid_first[n] as i32, move |a, k| a.s.grid_first[n] = k == 1);
-        let key = if art::grid_key().is_some() { button("SteamGridDB", "Your key is kept by Windows, not in the launcher's files", "Remove the key", |a| if let Err(e) = art::set_grid_key("") { a.say(&e) }) }
-            else { text("SteamGridDB key", "More pictures to choose from. Make a free key on steamgriddb.com, in your account's settings.", "", |a, t| a.new_grid_key(t)) };
-        let mut v = vec![key];
-        if art::grid_key().is_some() { v.extend([first("Covers", 1), first("Backgrounds", 0), first("Logos", 2)]) }
-        v.push(choice("Pictures of all games", "They come from Steam, also for games you did not get there. Pictures you chose from your own files always stay.", ["Look for missing ones", "Get all again"], -1, |a, k| { a.fetch_again(k == 1); a.say("Looking for pictures") }));
+        let mut v = vec![head("SteamGridDB")];
+        if art::grid_key().is_some() {
+            v.push(button("Key", "", "Remove", |a| if let Err(e) = art::set_grid_key("") { a.say(&e) }));
+            v.extend([first("Covers", 1), first("Backgrounds", 0), first("Logos", 2)]);
+        } else {
+            let mut key = Line::new("Key", "", Kind::Text(String::new()), |a, g| match g { Got::Text(t) => a.new_grid_key(t), Got::Pick(_) => if let Err(e) = shell::start("https://www.steamgriddb.com/profile/preferences/api", "") { a.say(&e) } });
+            key.beside = vec!["Get a free one".into()];
+            v.push(key);
+        }
+        v.push(head("All games"));
+        v.push(choice("Pictures", "", ["Get missing ones", "Get all again"], -1, |a, k| { a.fetch_again(k == 1); a.say("Looking for pictures") }));
+        v.push(head("Blurry pictures"));
         v.extend(self.sharpen_lines());
-        v.push(button("Space on this PC", &format!("{}. Prepared copies are small versions made for speed. They come back by themselves.", if self.used.is_empty() { "Counting" } else { &self.used }), "Clear prepared copies", App::clear_made));
         v
     }
     fn new_grid_key(&mut self, t: String) {
@@ -142,8 +145,8 @@ impl App {
         });
     }
     /// How much the launcher keeps, counted beside.
-    fn count_used(&mut self) {
-        self.used.clear();
+    pub fn count_used(&mut self) {
+        self.used = None;
         std::thread::spawn(|| {
             fn all(d: &std::path::Path, add: &mut impl FnMut(&std::path::Path, u64)) { for e in std::fs::read_dir(d).into_iter().flatten().flatten() { let p = e.path(); if p.is_dir() { all(&p, add) } else { add(&p, e.metadata().map_or(0, |m| m.len())) } } }
             let mut n = [0u64; 4];
@@ -151,21 +154,24 @@ impl App {
                 let has = |w: &str| p.parent().is_some_and(|d| d.components().any(|c| c.as_os_str() == w));
                 n[if has("made") { 3 } else if has("trailer") { 1 } else if p.file_stem().is_some_and(|s| s == "music") { 2 } else { 0 }] += z
             });
-            edit::later(move |a| { a.used = format!("Pictures {}, trailers {}, music {}, prepared copies {}", mb(n[0]), mb(n[1]), mb(n[2]), mb(n[3])); a.dress_settings() });
+            edit::later(move |a| { a.used = Some(n); a.dress_settings() });
         });
     }
     /// Copies made from the originals, and descriptions: all come back by themselves.
-    fn clear_made(&mut self) {
+    pub fn clear_made(&mut self) {
         if self.keep { for i in 0..self.lib.games.len() { let _ = std::fs::remove_dir_all(self.files(i).dir().join("made")); } }
         if self.keep { let _ = std::fs::remove_dir_all(crate::music::tried()); }
         self.count_used();
     }
     fn control_lines(&self) -> Vec<Line> {
         let mut v = vec![
+            head("Controller"),
             choice("Button pictures", "", ["Automatic", "Xbox", "PlayStation"], self.s.icons as i32, |a, k| a.s.icons = k as u8),
-            step("Holding a direction repeats after", "", format!("{:.0} ms", self.s.repeat_after * 1000.), |a, by| a.s.repeat_after = go(a.s.repeat_after, by * 0.02, 0.2, 0.8)),
-            step("Then one step every", "", format!("{:.0} ms", self.s.repeat_every * 1000.), |a, by| a.s.repeat_every = go(a.s.repeat_every, by * 0.01, 0.05, 0.2)),
-            switch("Vibration", "A short one when you open something with a controller", self.s.rumble, |a, on| a.s.rumble = on),
+            switch("Vibration", "", self.s.rumble, |a, on| a.s.rumble = on),
+            head("Holding a direction"),
+            step("Repeat after", "", format!("{:.0} ms", self.s.repeat_after * 1000.), |a, by| a.s.repeat_after = go(a.s.repeat_after, by * 0.02, 0.2, 0.8)),
+            step("Then every", "", format!("{:.0} ms", self.s.repeat_every * 1000.), |a, by| a.s.repeat_every = go(a.s.repeat_every, by * 0.01, 0.05, 0.2)),
+            head("Keyboard and controller"),
         ];
         for (n, x) in keys::ACTIONS.iter().enumerate() {
             let wait = self.catching.filter(|c| c.0 == n).map(|c| c.1);
@@ -175,46 +181,56 @@ impl App {
         v
     }
     fn app_lines(&self) -> Vec<Line> {
-        let mut v = vec![
-            choice("The launcher starts", "", ["Like last time", "In a window", "In full screen"], self.s.starts as i32, |a, k| a.s.starts = k as u8),
+        vec![
+            head("Starting"),
             switch("Start with Windows", "", shell::starts_with_windows(), |a, on| if let Err(e) = shell::start_with_windows(on) { a.say(&format!("Windows did not allow it: {}", e.message())) }),
+            choice("Open", "", ["Like last time", "In a window", "In full screen"], self.s.starts as i32, |a, k| a.s.starts = k as u8),
             switch("Full screen when a controller is used", "", self.s.pad_full, |a, on| a.s.pad_full = on),
-            switch("Icon beside the clock", "Closing the window then only hides it", self.s.tray, |a, on| a.s.tray = on),
-            choice("While a game runs", "Closed, it takes no memory and comes back when the game ends", ["Close", "Minimize", "Stay"], self.s.while_playing as i32, |a, k| a.s.while_playing = k as u8),
-            choice("Your library", "Games, hours, settings, pictures and music in one zip file, for example for a new PC. Saves of games are not in it: those are in Backup.", ["Back up", "Restore"], -1, |a, k| if k == 0 { a.choose_path(true, |a, p| a.back_up(p)) } else { a.choose_path(false, |a, p| a.restore(p)) }),
-            choice("The launcher's own files", &data::dir().display().to_string(), ["Open the folder", "Open the log"], -1, |_, k| shell::open(&if k == 0 { data::dir().to_path_buf() } else { data::dir().join("log.txt") })),
-        ];
-        if update::possible() {
-            v.push(switch("Look for new versions at every start", "On github.com. Nothing is installed without asking you", self.s.updates, |a, on| a.s.updates = on));
-            v.push(match &self.newer { Some(n) => button(&format!("Version {} is ready", n.version), "Your library stays as it is", "Install it", App::update), None => button("New versions", concat!("This is version ", env!("CARGO_PKG_VERSION")), "Look now", |a| a.look_for_update(true)) });
-        }
-        v
+            head("Closing"),
+            choice("When a game starts", "", ["Close", "Minimize", "Stay"], self.s.while_playing as i32, |a, k| a.s.while_playing = k as u8),
+            switch("Closing leaves an icon beside the clock", "", self.s.tray, |a, on| a.s.tray = on),
+        ]
     }
     fn theme_lines(&self) -> Vec<Line> {
-        let mut v = vec![choice("Add a theme", "Themes are folders others can make and share. They only change how the launcher looks.", ["From a zip file", "From a folder", "Open the folder", "Reload", "How to make one"], -1, |a, k| match k {
-            0 => a.choose_path(false, |a, p| a.add_theme(p)), 1 => a.choose_path(true, |a, p| a.add_theme(p)),
-            2 => { let d = data::dir().join("themes"); let _ = std::fs::create_dir_all(&d); shell::open(&d) }
-            3 => a.reload_themes(),
-            _ => { let d = data::dir().join("make-a-theme"); match super::themes::kit(&d) { Ok(()) => shell::open(&d), Err(e) => a.say(&format!("It could not be made: {e}")) } }
-        }).wide()];
+        let used = |label, full: bool, now: &str| {
+            let t = self.themes_for(full);
+            let at = t.iter().position(|x| x.0 == now).map_or(-1, |n| n as i32);
+            choice(label, "", t.iter().map(|x| x.1.clone()).collect::<Vec<_>>(), at, move |a, k| *(if full { &mut a.s.theme_full } else { &mut a.s.theme_normal }) = t[k].0.clone()).drop()
+        };
+        let mut v = vec![head("In use"), used("In a window", false, &self.s.theme_normal), used("In full screen", true, &self.s.theme_full), head("On this PC")];
         for (key, t) in &self.themes {
-            let modes: Vec<bool> = [(false, t.info.normal.is_some()), (true, t.info.full.is_some())].into_iter().filter(|m| m.1 && t.wrong.is_empty()).map(|m| m.0).collect();
-            let used = |full: bool| if full { &self.s.theme_full == key } else { &self.s.theme_normal == key };
-            let words = modes.iter().map(|&f| format!("{}{}", if used(f) { "✓ " } else { "" }, if f { "Full screen" } else { "Normal mode" })).chain(t.wrong.is_empty().then(|| "Make a copy".into())).chain((!t.ours).then(|| "Remove".into())).collect::<Vec<_>>();
+            let mut words = vec![];
+            if t.wrong.is_empty() { words.push("Make a copy") }
+            if !t.ours { words.push("Remove") }
             let by = [t.info.maker.as_str(), &if t.info.version.is_empty() { String::new() } else { format!("version {}", t.info.version) }].iter().filter(|x| !x.is_empty()).map(|x| x.to_string()).collect::<Vec<_>>().join(", ");
-            let (note, remove, key) = (if t.wrong.is_empty() { by } else { format!("Does not work: {}", t.wrong.lines().next().unwrap_or("")) }, modes.len() + t.wrong.is_empty() as usize, key.clone());
-            let mut l = choice(&t.info.name, &note, words, -1, move |a, k| match modes.get(k) { Some(true) => a.s.theme_full = key.clone(), Some(false) => a.s.theme_normal = key.clone(), None if k < remove => a.copy_theme(&key), None => a.remove_theme(&key) }).wide();
+            let (note, remove, key) = (if t.wrong.is_empty() { by } else { format!("Does not work: {}", t.wrong.lines().next().unwrap_or("")) }, t.wrong.is_empty() as usize, key.clone());
+            let mut l = choice(&t.info.name, &note, words, -1, move |a, k| if k < remove { a.copy_theme(&key) } else { a.remove_theme(&key) });
             if !t.ours { l = l.risky(remove) }
             l.picture = Some(t.dir.join("preview.jpg")).filter(|p| p.exists()).and_then(|p| Image::load_from_path(&p).ok());
             v.push(l);
         }
+        let folder = || { let d = data::dir().join("themes"); let _ = std::fs::create_dir_all(&d); d };
+        v.push(head("More"));
+        v.push(choice("Add a theme", "", ["From a zip file", "From a folder"], -1, |a, k| a.choose_path(k == 1, |a, p| a.add_theme(p))));
+        v.push(choice("Make your own", "", ["Show me how", "Open the folder", "Reload"], -1, move |a, k| match k {
+            0 => { let d = data::dir().join("make-a-theme"); match super::themes::kit(&d) { Ok(()) => shell::open(&d), Err(e) => a.say(&format!("It could not be made: {e}")) } }
+            1 => shell::open(&folder()),
+            _ => a.reload_themes(),
+        }));
         v
     }
     fn about_lines(&self) -> Vec<Line> {
-        vec![
-            choice("Gameluncher", concat!("Version ", env!("CARGO_PKG_VERSION"), ". Built with the work of many others."), ["Licenses"], -1, |_, _| shell::open(&root().join("docs/licenses.txt"))),
-            choice("Nothing is sent about you", "The launcher asks Steam, SteamGridDB and YouTube for pictures, trailers and music by the name of a game, and GitHub for new versions. If you sign in to Google Drive, your backups go there. Nothing else leaves your PC.", [""; 0], -1, |_, _| {}),
-        ]
+        let mut v = vec![head("Version")];
+        let now = concat!("Gameluncher ", env!("CARGO_PKG_VERSION"));
+        if update::possible() {
+            v.push(match &self.newer { _ if self.updating => button(now, "", "Updating", |_| {}), Some(n) => button(now, &format!("Version {} is ready", n.version), "Update", App::update), None => button(now, "", "Look for updates", |a| a.look_for_update(true)) });
+            v.push(switch("Look for updates by itself", "", self.s.updates, |a, on| a.s.updates = on));
+        } else { v.push(info(now, "")) }
+        v.push(head("Files"));
+        v.push(choice("The launcher's own files", &data::dir().display().to_string(), ["Open the folder", "Open the log"], -1, |_, k| shell::open(&if k == 0 { data::dir().to_path_buf() } else { data::dir().join("log.txt") })));
+        v.push(head("Made with"));
+        v.push(button("The work of many others", "", "Licenses", |_| shell::open(&root().join("docs/licenses.txt"))));
+        v
     }
 
     /// The lines on the screen now: a section of Settings, or the Game tab of Edit.
@@ -222,10 +238,10 @@ impl App {
     /// Rows change in place, so the focus and a half written text stay where they are.
     pub fn dress_settings(&self) {
         let v: Vec<Value> = self.lines().into_iter().enumerate().map(|(n, l)| {
-            let (kind, mut options, now, text) = match l.kind { Kind::Choice(o, n) => (if l.drop { "drop" } else { "choice" }, o, n, String::new()), Kind::Step(t) => ("step", vec![], 0, t), Kind::Text(t) => ("text", vec![], 0, t), Kind::Paste(t, dots) => (if dots { "secret" } else { "paste" }, vec![], 0, t) };
+            let (kind, mut options, now, text) = match l.kind { Kind::Head => ("head", vec![], 0, String::new()), Kind::Choice(o, n) => (if l.drop { "drop" } else { "choice" }, o, n, String::new()), Kind::Step(t) => ("step", vec![], 0, t), Kind::Text(t) => ("text", l.beside, 0, t), Kind::Paste(t, dots) => (if dots { "secret" } else { "paste" }, l.beside, 0, t) };
             if let Some((line, k)) = self.sure && line == n && let Some(o) = options.get_mut(k) { *o = "Really?".into() }
             Value::Struct(Struct::from_iter([
-                ("kind".into(), Value::String(kind.into())), ("label".into(), Value::String(l.label.into())), ("note".into(), Value::String(l.note.into())), ("options".into(), add::texts(options)), ("value".into(), num(now as f32)), ("text".into(), Value::String(text.into())),
+                ("kind".into(), Value::String(kind.into())), ("label".into(), Value::String(l.label.into())), ("note".into(), Value::String(l.note.into())), ("options".into(), add::texts(options)), ("value".into(), num(now as f32)), ("text".into(), Value::String(text.into())), ("hint".into(), Value::String(l.hint.into())),
                 ("wide".into(), Value::Bool(l.wide)), ("pictured".into(), Value::Bool(l.picture.is_some())), ("picture".into(), Value::Image(l.picture.unwrap_or_default())),
             ]))
         }).collect();
@@ -239,13 +255,13 @@ impl App {
     /// Other lines than before: none of the old ones stays.
     pub fn fresh_lines(&mut self) {
         (self.sure, self.catching) = (None, None);
+        self.menu_shut();
         self.setting_rows.set_vec(vec![]);
         self.dress_settings();
     }
     pub fn settings_to(&mut self, n: usize) {
         self.part = n.min(PARTS.len() - 1);
-        if PARTS[self.part].0 == "Pictures" { self.count_used() }
-        if PARTS[self.part].0 == "Storage" { self.count_sizes() }
+        match PARTS[self.part].0 { "Storage" => { self.count_used(); self.count_sizes() } "Backup" => self.look_for_libraries(), _ => {} }
         self.fresh_lines();
     }
     pub fn settings_named(&mut self, part: &str) { self.settings_to(PARTS.iter().position(|p| p.0 == part).unwrap_or(0)) }
@@ -253,7 +269,7 @@ impl App {
         let mut l = self.lines();
         if line >= l.len() { return }
         let l = l.swap_remove(line);
-        if matches!(l.kind, Kind::Paste(..)) { return (l.act)(self, got) }
+        if matches!((&l.kind, &got), (Kind::Paste(..), Got::Text(_))) { return (l.act)(self, got) }
         if let Got::Pick(k) = got && (l.risky == Some(k) || l.risky == Some(usize::MAX)) && self.sure != Some((line, k)) { self.sure = Some((line, k)); return self.dress_settings() }
         self.sure = None;
         let old = self.s.clone();
@@ -261,6 +277,29 @@ impl App {
         self.apply(&old);
         self.dress_settings();
         self.save();
+    }
+    // ---- a list that opens over everything
+    /// The button of line `i` is at `at`: x, y, width, height.
+    pub fn menu_open(&mut self, i: usize, at: [f32; 4]) {
+        let Some(l) = self.lines().into_iter().nth(i) else { return };
+        let Kind::Choice(_, now) = l.kind else { return };
+        for (n, v) in ["menu-x", "menu-y", "menu-w", "menu-h"].iter().zip(at) { self.set(n, num(v)) }
+        self.menu = Some((i, l.label));
+        self.set("menu", num(i as f32));
+        self.before.push(self.focus.clone());
+        self.focus(&format!("menu-{}", now.max(0)));
+    }
+    pub fn menu_shut(&mut self) {
+        if self.menu.take().is_none() { return }
+        self.set("menu", num(-1.));
+        let f = self.before.pop().unwrap_or_default();
+        self.focus(&f);
+    }
+    pub fn menu_pick(&mut self, k: usize) {
+        let Some((i, label)) = self.menu.clone() else { return };
+        self.menu_shut();
+        // the lines may have changed since it opened: never answer for another one
+        if self.lines().get(i).is_some_and(|l| l.label == label) { self.answered(i, Got::Pick(k)) }
     }
     pub fn reset_part(&mut self) {
         let Some(f) = PARTS[self.part].2 else { return };
@@ -297,6 +336,7 @@ impl App {
     }
 
     // ---- a newer launcher
+    pub fn updates_on(&mut self) { if self.s.updates && self.newer.is_none() { self.look_for_update(false) } launch::after(6 * 3_600_000, |a| a.updates_on()) }
     /// `loud`: the player asked, so every answer is shown.
     pub fn look_for_update(&mut self, loud: bool) {
         if !update::possible() { return }
@@ -304,7 +344,7 @@ impl App {
             let r = update::look();
             edit::later(move |a| {
                 match r {
-                    Ok(Some(n)) => { a.tell(&format!("Version {} is ready. Click here to install it.", n.version), "update"); a.newer = Some(n) }
+                    Ok(Some(n)) => { a.tell(&format!("Version {} is ready. Update", n.version), "update"); a.newer = Some(n); a.dress_update() }
                     Ok(None) => if loud { a.say("This is the newest version") },
                     Err(e) => { data::log(&format!("looking for a new version: {e}")); if loud { a.say(&format!("Could not look for a new version: {e}")) } }
                 }
@@ -312,18 +352,22 @@ impl App {
             });
         });
     }
-    /// The new version's installer asks this one to end, takes its place and starts it again.
+    /// For looking at it in the test window.
+    pub fn pretend_newer(&mut self) { self.newer = Some(Default::default()); self.dress_update(); self.dress_settings() }
+    fn dress_update(&self) { self.set("update-word", Value::String(if self.updating { "Updating" } else if self.newer.is_some() { "Update" } else { "" }.into())) }
+    /// The new version is downloaded beside. Its installer then asks this one to end, takes its place and starts it again.
     pub fn update(&mut self) {
         let Some(n) = self.newer.clone() else { return };
-        self.say("Downloading the new version");
+        if std::mem::replace(&mut self.updating, true) { return }
+        self.dress_update();
         std::thread::spawn(move || {
             let r = update::fetch(&n).and_then(|p| std::process::Command::new(p).args(["--install", "--quiet"]).spawn().map(|_| ()).map_err(|e| e.to_string()));
-            if let Err(e) = r { edit::later(move |a| { data::log(&format!("new version: {e}")); a.say(&format!("The new version was not installed: {e}")) }) }
+            if let Err(e) = r { edit::later(move |a| { data::log(&format!("new version: {e}")); a.updating = false; a.dress_update(); a.dress_settings(); a.say(&format!("The update did not work: {e}")) }) }
         });
     }
 
     // ---- the whole library in one file
-    fn back_up(&mut self, to: PathBuf) {
+    pub fn back_up(&mut self, to: PathBuf) {
         self.save();
         self.say("Backing up");
         std::thread::spawn(move || {
@@ -335,7 +379,7 @@ impl App {
         });
     }
     /// What is replaced goes to the folder `replaced`, so a wrong file loses nothing.
-    fn restore(&mut self, zip: PathBuf) {
+    pub fn restore(&mut self, zip: PathBuf) {
         self.say("Restoring");
         std::thread::spawn(move || {
             let new = data::dir().join("restore");

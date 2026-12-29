@@ -133,9 +133,9 @@ pub fn pressed(b: Pad, down: bool, sony: bool) {
 }
 
 impl App {
-    /// What the keys work on: 3 on-screen keyboard, 2 pop-up, 1 open game, 0 library.
+    /// What the keys work on: 4 an open list, 3 on-screen keyboard, 2 pop-up, 1 open game, 0 library.
     pub fn layer(&self) -> i32 {
-        if self.keys_on { 3 } else if self.popup_on { 2 } else if self.open && (matches!(self.opens(), Opens::In | Opens::Pop) || self.in_page) { 1 } else { 0 }
+        if self.keys_on { 3 } else if self.menu.is_some() { 4 } else if self.popup_on { 2 } else if self.open && (matches!(self.opens(), Opens::In | Opens::Pop) || self.in_page) { 1 } else { 0 }
     }
     pub fn focus(&mut self, id: &str) {
         if self.focus != id { self.focus = id.into(); self.set("focus", Value::String(id.into())) }
@@ -227,7 +227,7 @@ impl App {
 
     /// LB and RB: the game before or after an open one, five games on in the list, or the next part of a pop-up.
     pub fn jump(&mut self, by: isize) {
-        if self.keys_on { return }
+        if self.keys_on || self.menu.is_some() { return }
         self.by_keys(true);
         if self.popup_on {
             let settings = self.popup == "settings";
@@ -254,6 +254,7 @@ impl App {
     /// Esc or B: closes the topmost thing.
     pub fn go_back(&mut self) {
         if self.keys_on { self.keyboard(false) }
+        else if self.menu.is_some() { self.menu_shut() }
         else if self.popup_on { self.close_popup() }
         else if self.open && self.opens() == Opens::Always { if !self.peek { self.page.target = 0.; self.page_moves = true; self.peek(true) } else if !self.query.is_empty() { self.search("") } }
         else if self.open { self.open_game(false) }

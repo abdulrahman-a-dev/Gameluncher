@@ -25,8 +25,9 @@ pub fn install(quiet: bool) {
     data::ask_to_leave();
     let r = std::env::current_exe().and_then(|me| put(&home(), FILES, &me)).map_err(|e| e.to_string()).and_then(|_| unsafe { enter() }.map_err(|e| e.message()));
     match r {
-        Ok(()) => { let _ = std::process::Command::new(exe()).spawn(); }
-        Err(e) => tell(&format!("Gameluncher could not be installed: {e}")),
+        Ok(()) => { let _ = std::process::Command::new(exe()).args(quiet.then_some("--updated")).spawn(); }
+        // an update closed the launcher: the old one, still there, comes back
+        Err(e) => { tell(&format!("Gameluncher could not be installed: {e}")); if quiet && exe().exists() { let _ = std::process::Command::new(exe()).spawn(); } }
     }
 }
 /// Everything is written beside the old version first, then takes its place.
@@ -52,6 +53,15 @@ fn put(home: &Path, files: &[(&str, &[u8])], me: &Path) -> std::io::Result<()> {
     let _ = fs::remove_dir_all(new);
     old_ones(home);
     Ok(())
+}
+/// After an update: the downloaded installer, and the version before, go as soon as both have ended.
+pub fn tidy() {
+    let d = data::dir().join("update");
+    for _ in 0..30 {
+        old_ones(&home());
+        if !d.exists() || fs::remove_dir_all(&d).is_ok() { return }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
 }
 fn old_ones(home: &Path) { for e in fs::read_dir(home).into_iter().flatten().flatten() { if e.file_name().to_string_lossy().starts_with("gameluncher.old-") { let _ = fs::remove_file(e.path()); } } }
 

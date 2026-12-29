@@ -31,8 +31,8 @@ impl Tool {
     pub fn run(&self) -> std::process::Command {
         use std::os::windows::process::CommandExt;
         let mut c = std::process::Command::new(self.exe());
-        // no window, and games and the launcher come first
-        c.creation_flags(0x0800_0000 | 0x0000_4000);
+        // no window, and only what no other program wants
+        c.creation_flags(0x0800_0000 | 0x0000_0040);
         c
     }
 }

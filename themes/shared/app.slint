@@ -21,7 +21,7 @@ export struct Game {
     favorite: bool,
     hidden: bool,
     kept: int,          // its saves: 0 say nothing, 1 being backed up now, 2 in Google Drive, 3 not there, 4 not there and they should be
-    kept-word: string,  // "In Google Drive", "Only on this PC"
+    kept-word: string,  // "In Google Drive", "On this PC"
 }
 
 // one piece of a game's description
@@ -29,8 +29,8 @@ export struct Game {
 export struct Block { kind: string, text: string, picture: image, wide: length, high: length, gap: length }
 
 // one line in Settings
-// kind: "choice" buttons, "drop" a list that opens, "step" less and more around `text`, "text" a field. wide: the buttons go below the words
-export struct Setting { kind: string, label: string, note: string, options: [string], value: int, text: string, wide: bool, pictured: bool, picture: image }
+// kind: "head" the title of the lines below it, "choice" buttons, "drop" a list that opens (`Menu`), "step" less and more around `text`, "text" a field, with its `options` as buttons beside it. wide: the buttons go below the words
+export struct Setting { kind: string, label: string, note: string, options: [string], value: int, text: string, hint: string, wide: bool, pictured: bool, picture: image }
 
 // one song in the Music tab
 export struct Song { picture: image, title: string, line: string, listen: string, get: string }
@@ -131,6 +131,7 @@ export global App {
     in property <int> sort;              // 0 last played, 1 name, 2 playtime
     in property <int> show;              // 0 all, 1 favorites, 2 hidden
     in property <bool> library-empty;
+    in property <string> update-word;    // the button for a new version: "Update", "Updating", or ""
     in property <string> notice;         // a short message
     in property <bool> notice-on;
     in property <string> notice-does;    // what a click on it does, or ""
@@ -186,6 +187,14 @@ export global App {
     in property <bool> settings-about;   // the last section, with "Made with Slint"
     in property <bool> settings-reset;   // this section can go back to its defaults
     callback set-to(int, int);           // line, option
+    in property <int> menu: -1;          // the line whose list is open, and the button it belongs to. `Popups` shows it
+    in property <length> menu-x;
+    in property <length> menu-y;
+    in property <length> menu-w;
+    in property <length> menu-h;
+    callback menu-open(int, length, length, length, length);
+    callback menu-shut();
+    callback menu-pick(int);
     callback set-text(int, string);
 
     // Keyboard and controller. Everything that can be pressed is a `Spot`; the launcher finds the nearest one in a direction

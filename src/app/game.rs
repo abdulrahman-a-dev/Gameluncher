@@ -1,5 +1,5 @@
 //! The Game tab of the Edit pop-up: everything about one game that is not a picture or a song.
-use super::{settings::{Line, button, choice, switch, text}, *};
+use super::{settings::{Line, button, choice, head, switch, text}, *};
 use crate::shell;
 
 /// "31", "31.5" or "31,5" hours, in seconds.
@@ -11,17 +11,7 @@ impl App {
     pub fn game_lines(&self) -> Vec<Line> {
         let Some(g) = self.at(self.edit.id).map(|i| &self.lib.games[i]) else { return vec![] };
         let show = |p: &std::path::Path| p.display().to_string();
-        let mut v = vec![text("Name", "", &g.name, |a, t| a.rename(t))];
-        match &g.exe {
-            None => v.push(button("Started by", "Steam", "Use a file instead", |a| a.choose_path(false, |a, p| a.new_exe(p)))),
-            Some(e) => {
-                v.push(button("Started by", &show(e), "Choose another file", |a| a.choose_path(false, |a, p| a.new_exe(p))));
-                v.push(text("Launch options", "Words the game gets when it starts, like -windowed", &g.args, |a, t| if let Some((_, g)) = a.game() { g.args = t.trim().into() }));
-                let own = g.start_in.is_some();
-                v.push(choice("Runs in the folder", &g.start_in.as_deref().or(e.parent()).map_or(String::new(), show), if own { vec!["Choose", "Its own folder"] } else { vec!["Choose"] }, -1, |a, k| if k == 1 { if let Some((_, g)) = a.game() { g.start_in = None } } else { a.choose_path(true, |a, p| { if let Some((_, g)) = a.game() { g.start_in = Some(p) } a.save(); a.dress_settings() }) }));
-                v.push(switch("Run as administrator", "Windows then asks every time", g.admin, |a, on| if let Some((_, g)) = a.game() { g.admin = on }));
-            }
-        }
+        let mut v = vec![head("Game"), text("Name", "", &g.name, |a, t| a.rename(t))];
         v.push(text("Hours played", "", &format!("{:.1}", g.seconds as f64 / 3600.).trim_end_matches(".0").to_string(), |a, t| match (hours(&t), a.game()) {
             (Some(s), Some((i, g))) => { g.seconds = s; a.words(i); a.relist(); a.dress_stats() }
             (None, _) => a.say("Hours are a number, like 31 or 2.5"), _ => {}
@@ -30,12 +20,24 @@ impl App {
         if !all.is_empty() {
             v.push(choice("Collections", "", all.iter().map(|c| if mine.contains(c) { format!("✓ {c}") } else { c.clone() }).collect::<Vec<_>>(), -1, move |a, k| a.collect_into(&all[k])).wide());
         }
-        v.push(text("New collection", "Collections can be chosen in the bar", "", |a, t| if !t.trim().is_empty() { a.collect_into(t.trim()) }));
+        v.push(text("New collection", "", "", |a, t| if !t.trim().is_empty() { a.collect_into(t.trim()) }));
         v.push(switch("Trailer", "", !g.no_trailer, |a, on| { if let Some((_, g)) = a.game() { g.no_trailer = !on } a.page_game() }));
         v.push(switch("Music", "", !g.no_music, |a, on| if let Some((_, g)) = a.game() { g.no_music = !on }));
-        if !g.dir.as_os_str().is_empty() { v.push(button("Its folder", &show(&g.dir), "Open", |a| if let Some((_, g)) = a.game() { shell::open(&g.dir) })) }
-        v.push(button("Take it out of the library", "Deletes its hours, pictures and music here. The game itself stays on your PC.", "Remove", |a| { let id = a.edit.id; a.close_popup(); a.take_out(id, true) }).risky(0));
-        v.push(button("Delete the game", "Removes its files from this PC. You are asked first, also about its saves.", "Delete", |a| { let id = a.edit.id; a.ask_about(id, false) }));
+        v.push(head("Starting"));
+        match &g.exe {
+            None => v.push(button("Started by", "Steam", "Use a file instead", |a| a.choose_path(false, |a, p| a.new_exe(p)))),
+            Some(e) => {
+                v.push(button("Started by", &show(e), "Choose another file", |a| a.choose_path(false, |a, p| a.new_exe(p))));
+                v.push(text("Launch options", "", &g.args, |a, t| if let Some((_, g)) = a.game() { g.args = t.trim().into() }));
+                let own = g.start_in.is_some();
+                v.push(choice("Runs in the folder", &g.start_in.as_deref().or(e.parent()).map_or(String::new(), show), if own { vec!["Choose", "Its own folder"] } else { vec!["Choose"] }, -1, |a, k| if k == 1 { if let Some((_, g)) = a.game() { g.start_in = None } } else { a.choose_path(true, |a, p| { if let Some((_, g)) = a.game() { g.start_in = Some(p) } a.save(); a.dress_settings() }) }));
+                v.push(switch("Run as administrator", "", g.admin, |a, on| if let Some((_, g)) = a.game() { g.admin = on }));
+            }
+        }
+        v.push(head("Files"));
+        if !g.dir.as_os_str().is_empty() { v.push(button("Folder", &show(&g.dir), "Open", |a| if let Some((_, g)) = a.game() { shell::open(&g.dir) })) }
+        v.push(button("Take out of the library", "", "Remove", |a| { let id = a.edit.id; a.close_popup(); a.take_out(id, true) }).risky(0));
+        v.push(button("Delete from this PC", "", "Delete", |a| { let id = a.edit.id; a.ask_about(id, false) }));
         v
     }
     fn rename(&mut self, t: String) {
