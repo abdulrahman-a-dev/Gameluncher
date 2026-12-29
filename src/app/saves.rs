@@ -255,8 +255,8 @@ impl App {
             Some(k) if !k.known => (3, "No saves found"),
             Some(k) if !k.asked.is_empty() => (4, "Two different saves"),
             Some(k) if g.played > k.checked => (4, "New saves not backed up"),
-            // set to this PC: an old copy that is still in Google Drive does not count
-            Some(k) if g.backup == Backup::Here && k.at > 0 => (3, "On this PC"),
+            // set to this PC, or signed out: an old copy that is still in Google Drive does not count
+            Some(k) if k.at > 0 && (g.backup == Backup::Here || !backup::signed_in()) => (3, "On this PC"),
             Some(k) if k.in_drive() || k.cloud > 0 && k.cloud >= k.at => (2, "In Google Drive"),
             Some(k) if k.at == 0 => (3, "No saves found"),
             Some(_) if g.backup == Backup::Online && backup::signed_in() => (4, "Not in Google Drive yet"),
