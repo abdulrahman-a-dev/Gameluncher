@@ -543,11 +543,11 @@ component Progress inherits VerticalLayout {
     spacing: 8px; alignment: start;
     for job in App.jobs: Rectangle {
         property <bool> more: job.part < -1.5;
-        height: more ? 34px : App.full ? 76px : 64px;
+        height: more ? 34px : App.full ? 98px : 82px;
         border-radius: Look.corner + 4px; background: Look.card;
         drop-shadow-blur: 30px; drop-shadow-offset-y: 10px; drop-shadow-color: #0009;
-        Text { x: 16px; y: more ? 8px : App.full ? 13px : 11px; width: parent.width - 32px - (more ? 0px : line.preferred-width + 14px); text: job.name; color: Look.ink; font-size: App.full ? 17px : 14px; font-weight: 600; overflow: elide; }
-        line := Text { x: parent.width - 16px - self.preferred-width; y: App.full ? 14px : 12px; text: job.line; color: Look.quiet; font-size: App.full ? 16px : 13px; }
+        Text { x: 16px; y: more ? 8px : App.full ? 13px : 11px; width: parent.width - 32px; text: job.name; color: Look.ink; font-size: App.full ? 17px : 14px; font-weight: 600; overflow: elide; }
+        if !more: Text { x: 16px; y: App.full ? 40px : 33px; width: parent.width - 32px; text: job.line; color: Look.quiet; font-size: App.full ? 16px : 13px; overflow: elide; }
         if !more: Rectangle {
             x: 16px; y: parent.height - (App.full ? 22px : 18px); width: parent.width - 32px; height: 5px; border-radius: 2.5px; background: Look.fill-over; clip: true;
             Rectangle { x: 0px; width: parent.width * Math.max(job.part, 0); border-radius: 2.5px; background: Look.accent; }

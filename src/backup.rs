@@ -323,7 +323,12 @@ fn ludusavi_from(lib: &Library, moves: &[(String, String)], args: &[&OsStr]) -> 
     let known = TITLES.lock().map(|t| t.clone()).unwrap_or_default();
     let mut own: BTreeMap<&String, BTreeSet<String>> = BTreeMap::new();
     for g in lib.games.iter().filter(|g| g.dir.parent().is_some_and(|p| lib.folders.iter().any(|f| f == p))) { if let (Some(t), Some(n)) = (known.get(&g.id), g.dir.file_name()) { own.entry(t).or_default().insert(n.to_string_lossy().into_owned()); } }
-    let own: Vec<Value> = own.iter().map(|(name, dirs)| json!({ "name": name, "integration": "extend", "installDir": dirs })).collect();
+    // the folders the player pointed at, beside whatever Ludusavi knows itself
+    let mut files: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for g in &lib.games { if let Some(d) = &g.save_dir { files.entry(known.get(&g.id).unwrap_or(&g.name).clone()).or_default().insert(d.to_string_lossy().replace('\\', "/").replace('[', "[[]")); } }
+    let names: BTreeSet<&String> = own.keys().copied().chain(files.keys()).collect();
+    let own: Vec<Value> = names.into_iter().map(|n| json!({ "name": n, "integration": "extend", "installDir": own.get(n), "files": files.get(n) }))
+        .map(|mut v| { v.as_object_mut().unwrap().retain(|_, x| !x.is_null()); v }).collect();
     // JSON is also YAML
     let c = json!({ "release": { "check": false }, "manifest": { "enable": true }, "roots": roots, "customGames": own, "redirects": moves.iter().map(|(a, b)| json!({ "kind": "restore", "source": a, "target": b })).collect::<Vec<_>>(), "cloud": { "synchronize": false },
         "backup": { "path": home.join("unused"), "format": { "chosen": "zip" }, "retention": { "full": 5, "differential": 0 } }, "restore": { "path": home.join("unused") } });
@@ -340,7 +345,7 @@ fn titles(lib: &Library, games: &[&Game]) -> Result<Vec<Option<String>>, String>
     if games.is_empty() { return Ok(vec![]) }
     let ask: Vec<Value> = games.iter().map(|g| json!({ "findTitle": match g.steam { Some(id) => json!({ "names": [], "steamId": id }), None => json!({ "names": [g.name], "normalized": true }) } })).collect();
     let v = ludusavi(lib, &["api".as_ref(), json!({ "requests": ask }).to_string().as_ref()])?;
-    let names: Vec<Option<String>> = (0..games.len()).map(|i| v["responses"][i]["findTitle"]["titles"][0].as_str().map(String::from)).collect();
+    let names: Vec<Option<String>> = (0..games.len()).map(|i| v["responses"][i]["findTitle"]["titles"][0].as_str().map(String::from).or_else(|| games[i].save_dir.is_some().then(|| games[i].name.clone()))).collect();
     if let Ok(mut t) = TITLES.lock() { for (g, n) in games.iter().zip(&names) { match n { Some(n) => { t.insert(g.id, n.clone()); } None => { t.remove(&g.id); } } } }
     Ok(names)
 }
@@ -355,7 +360,7 @@ fn keep_saves(lib: &Library, to: &Path, names: &[String]) -> Result<u64, String>
     Ok(v["overall"]["processedGames"].as_u64().unwrap_or(0))
 }
 /// What one game has saved here.
-pub struct Found { pub name: String, pub files: Vec<PathBuf>, pub keys: Vec<String> }
+pub struct Found { pub name: String, pub files: Vec<PathBuf>, pub keys: Vec<String>, /** the folder the player chose */ pub own: Option<PathBuf> }
 /// Every file and registry key Ludusavi would back up for it. Another game with the same saves is a reason to say no.
 pub fn found(id: u32) -> Result<Found, String> {
     let (s, lib): (Settings, Library) = (data::load(&data::dir().join("settings.json")), data::load(&data::dir().join("library.json")));
@@ -366,7 +371,7 @@ pub fn found(id: u32) -> Result<Found, String> {
     if let Some(o) = (0..all.len()).find(|&o| o != i && names[o].as_deref() == Some(&name)) { return Err(format!("{} uses the same saves, so they are left alone", all[o].name)) }
     let v = ludusavi(&lib, &["backup".as_ref(), "--preview".as_ref(), "--api".as_ref(), "--path".as_ref(), saves(&s).as_os_str(), name.as_ref()])?;
     let keys = |what: &str| v["games"][&name][what].as_object().into_iter().flatten().map(|x| x.0.clone()).collect::<Vec<_>>();
-    Ok(Found { files: keys("files").iter().map(|p| PathBuf::from(p.replace('/', "\\"))).collect(), keys: keys("registry"), name })
+    Ok(Found { files: keys("files").iter().map(|p| PathBuf::from(p.replace('/', "\\"))).collect(), keys: keys("registry"), name, own: all[i].save_dir.clone() })
 }
 /// "Software\\Maker\\Game" for a key that is one game's own, and nothing for one that could hold more.
 fn own_key(k: &str) -> Option<String> {
@@ -380,7 +385,8 @@ pub fn forget(f: &Found) -> Result<(), String> {
     let _turn = Turn::wait().ok_or("another backup does not end")?;
     let (s, lib): (Settings, Library) = (data::load(&data::dir().join("settings.json")), data::load(&data::dir().join("library.json")));
     let windows = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_default();
-    for p in f.files.iter().filter(|p| p.is_absolute() && !crate::manage::inside(p, &windows)) {
+    // what lies in a folder the player chose is never deleted: it may hold more than saves
+    for p in f.files.iter().filter(|p| p.is_absolute() && !crate::manage::inside(p, &windows) && !f.own.as_ref().is_some_and(|d| crate::manage::inside(p, d))) {
         let _ = std::fs::remove_file(p);
         // folders it leaves empty go too; one with anything in it stays
         for d in p.ancestors().skip(1).take(2) { if std::fs::remove_dir(d).is_err() { break } }
@@ -390,7 +396,25 @@ pub fn forget(f: &Found) -> Result<(), String> {
         let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &windows::core::HSTRING::from(k)) };
     }
     let _ = std::fs::remove_dir_all(named(&s, &f.name));
-    remove(&lib, &s, &f.name, true, signed_in())
+    remove(&lib, &s, &f.name, true, signed_in())?;
+    if f.own.as_ref().is_some_and(|d| d.exists()) { return Err("the save folder you chose was left as it is".into()) }
+    Ok(())
+}
+/// A folder that holds one game's saves, from what was pasted or picked. One that holds much more is refused: all of it would be copied.
+pub fn save_folder(g: &Game, lib: &Library, typed: &str) -> Result<PathBuf, String> {
+    let p = PathBuf::from(typed.trim().trim_matches('"').trim());
+    if !p.is_absolute() || !p.exists() { return Err("There is no such folder".into()) }
+    let p = if p.is_file() { p.parent().map(Path::to_path_buf).unwrap_or(p) } else { p };
+    let var = |v: &str| std::env::var_os(v).map(PathBuf::from).unwrap_or_default();
+    let home = var("USERPROFILE");
+    let mut wide: Vec<PathBuf> = ["Documents", "Documents/My Games", "Desktop", "Downloads", "Saved Games", "AppData/LocalLow"].iter().map(|x| home.join(x)).collect();
+    wide.extend(["APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "SystemRoot", "PUBLIC"].map(var));
+    wide.extend([home, PathBuf::from(places(g, "").documents), g.dir.clone()]);
+    wide.extend(lib.folders.iter().cloned());
+    wide.extend(scan::steam_libraries().iter().map(PathBuf::from));
+    let holds = |w: &PathBuf| !w.as_os_str().is_empty() && (crate::manage::same(w, &p) || crate::manage::inside(w, &p));
+    if p.parent().is_none() || crate::manage::inside(&p, &var("SystemRoot")) || wide.iter().any(holds) { return Err("That folder holds much more than this game's saves. Choose the game's own save folder".into()) }
+    Ok(p)
 }
 /// Deletes the backups of one game, `here` on this PC and `online` in Google Drive. Its real saves are not touched.
 pub fn drop_backups(id: u32, here: bool, online: bool) -> Result<(), String> {
@@ -638,6 +662,30 @@ pub fn fetch_libraries() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// With the real Ludusavi, in a data folder of its own: `GAMELUNCHER_DATA=... SAVES_OF_A_REAL_GAME=... cargo test --release chosen_folder -- --ignored`
+    #[test]
+    #[ignore = "needs Ludusavi"]
+    fn chosen_folder() {
+        assert!(std::env::var_os("GAMELUNCHER_DATA").is_some(), "never on the real library");
+        let made = data::dir().join("made up [save]");
+        std::fs::create_dir_all(&made).unwrap();
+        std::fs::write(made.join("slot.sav"), "one").unwrap();
+        let mut lib = Library::default();
+        let real = std::env::var_os("SAVES_OF_A_REAL_GAME").map(PathBuf::from);
+        lib.games = vec![Game { id: 1, name: "Zz Made Up Game".into(), dir: data::dir().join("game"), ..Default::default() }];
+        if let Some(d) = &real { lib.games.push(Game { id: 2, name: "BOOST VECTOR EX".into(), steam: Some(3832030), dir: data::dir().join("game2"), save_dir: Some(d.clone()), ..Default::default() }) }
+        for wrong in ["", "Z:\\no such", "C:\\", &std::env::var("USERPROFILE").unwrap(), &std::env::var("APPDATA").unwrap()] { assert!(save_folder(&lib.games[0], &lib, wrong).is_err(), "{wrong}") }
+        lib.games[0].save_dir = Some(save_folder(&lib.games[0], &lib, &format!("\"{}\"", made.display())).unwrap());
+        data::save(&data::dir().join("library.json"), &lib).unwrap();
+        let l = run(None, &Job::new("")).unwrap();
+        for g in &lib.games { assert!(l.each[&g.id].known && l.each[&g.id].at > 0, "{}: {:?}", g.name, l.each[&g.id]) }
+        let first = list(1).unwrap().remove(0);
+        std::fs::write(made.join("slot.sav"), "two").unwrap();
+        restore(1, &first).unwrap();
+        assert_eq!(std::fs::read_to_string(made.join("slot.sav")).unwrap(), "one");
+        forget(&found(1).unwrap()).unwrap_err();
+        assert!(made.join("slot.sav").exists(), "a chosen folder is never emptied");
+    }
     #[test]
     fn only_a_games_own_key_is_removed() {
         assert_eq!(own_key("HKEY_CURRENT_USER/Software/Maker/Game").as_deref(), Some("Software\\Maker\\Game"));

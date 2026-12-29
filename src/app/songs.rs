@@ -226,17 +226,22 @@ impl App {
             for (n, (g, f)) in list.into_iter().enumerate() {
                 crate::play::rest();
                 if stop.load(Relaxed) { return }
+                let one = Job::new(&g.name);
                 if let Some(id) = g.steam && !g.no_trailer && !trailer::kept(f.dir()) {
-                    match trailer::find(&f.made(&format!("trailer-{id}.txt")), id).map_err(|e| e.to_string()).and_then(|u| u.map_or(Ok(()), |u| trailer::keep(&u, f.dir(), &Job::new(&format!("Trailer: {}", g.name))))) { Ok(()) => {} Err(e) => { failed += 1; data::log(&format!("trailer of {}: {e}", g.name)) } }
+                    one.of("Trailer", "looking on Steam");
+                    match trailer::find(&f.made(&format!("trailer-{id}.txt")), id).map_err(|e| e.to_string()).and_then(|u| u.map_or(Ok(()), |u| { one.of("Trailer", "starting the download"); trailer::keep(&u, f.dir(), &one) })) { Ok(()) => {} Err(e) => { failed += 1; data::log(&format!("trailer of {}: {e}", g.name)) } }
                 }
                 if stop.load(Relaxed) { return }
                 if with_music && g.music.is_none() && !g.no_music {
                     let going = || !stop.load(Relaxed);
-                    match music::patiently(|| music::search(&format!("{} main theme", g.name)), going, || {}) {
-                        Ok(l) => if let Some(s) = music::sure(&g.name, &l).cloned() { if music::patiently(|| music::download(&s.id, f.dir(), &Job::new(&format!("Music: {}", g.name))), going, || {}).is_ok() { later(move |a| a.has_song(g.id, s)) } else { failed += 1 } },
+                    let waiting = || one.of("Music", "YouTube asks us to wait 45 seconds");
+                    one.of("Music", "searching YouTube");
+                    match music::patiently(|| music::search(&format!("{} main theme", g.name)), going, waiting) {
+                        Ok(l) => if let Some(s) = music::sure(&g.name, &l).cloned() { if music::patiently(|| { one.of("Music", "asking YouTube for the song"); music::download(&s.id, f.dir(), &one) }, going, waiting).is_ok() { later(move |a| a.has_song(g.id, s)) } else { failed += 1 } },
                         Err(_) => failed += 1,
                     }
                 }
+                drop(one);
                 all.step();
                 let stop = stop.clone();
                 later(move |a| if !stop.load(Relaxed) {

@@ -16,7 +16,9 @@ pub struct Saves { /** one runs now */ busy: bool, /** Google is asking in the b
     /// Copies of the library that other PCs sent were fetched in this run.
     libraries: bool,
     /// The name typed for a save to keep.
-    slot: String }
+    slot: String,
+    /// A save folder as it was pasted, and the game a folder is being picked for.
+    folder_typed: String, folder_for: u32 }
 
 /// Set when the launcher ends for something else than the player closing it: a new version, or a game that starts.
 pub static NO_BACKUP: AtomicBool = AtomicBool::new(false);
@@ -289,18 +291,39 @@ impl App {
         std::thread::spawn(|| { let r = backup::survey(); later(move |a| match r { Ok(()) => a.dress_kept(), Err(e) => data::log(&format!("looking for backups: {e}")) }) });
     }
     /// Where a game is backed up.
-    fn where_line(&self, label: &str, note: &str, g: &library::Game) -> Line {
+    fn where_line(&self, label: &str, note: &str, g: &library::Game, lost: bool) -> Line {
         let (id, online) = (g.id, backup::signed_in());
         let (words, each): (Vec<&str>, Vec<Backup>) = if online { (vec!["This PC", "This PC and Google Drive", "Off"], vec![Backup::Here, Backup::Online, Backup::Never]) } else { (vec!["This PC", "Off"], vec![Backup::Here, Backup::Never]) };
         let now = each.iter().position(|b| *b == g.backup).unwrap_or(0);
-        choice(label, note, words, now as i32, move |a, k| if let Some(i) = a.at(id) {
+        let mut words = words;
+        if lost { words.push("Choose its save folder") }
+        choice(label, note, words, now as i32, move |a, k| if k == each.len() { a.browse_saves(id) } else if let Some(i) = a.at(id) {
             (a.lib.games[i].backup, a.lib.games[i].chosen) = (each[k], true);
             a.save();
             a.dress_kept();
             if each[k] == Backup::Online { a.back_up_saves(Some(id), false) }
         }).drop()
     }
-    pub fn forget_saves(&mut self) { self.saves.of = 0 }
+    pub fn forget_saves(&mut self) { self.saves.of = 0; self.saves.folder_typed.clear() }
+    fn browse_saves(&mut self, id: u32) {
+        self.saves.folder_for = id;
+        self.choose_path(true, |a, p| a.set_save_folder(a.saves.folder_for, &p.display().to_string()));
+    }
+    fn set_save_folder(&mut self, id: u32, typed: &str) {
+        if self.saves.busy { return self.say("Wait until the backup is done") }
+        let Some(i) = self.at(id) else { return };
+        match backup::save_folder(&self.lib.games[i], &self.lib, typed) {
+            Err(e) => self.say(&e),
+            Ok(p) => {
+                self.lib.games[i].save_dir = Some(p);
+                self.saves.folder_typed.clear();
+                self.save();
+                self.say("Save folder added");
+                self.back_up_saves(Some(id), false);
+                self.fresh_lines();
+            }
+        }
+    }
     pub fn look_for_saves(&mut self) {
         let id = self.edit.id;
         if !self.keep || !LUDUSAVI.here() || self.popup != "edit" || self.edit.tab != edit::SAVES || self.saves.of == id { return }
@@ -314,7 +337,22 @@ impl App {
         let id = g.id;
         let mut v = vec![head("Backup")];
         v.extend(self.two_line(g, "Two different saves"));
-        v.push(self.where_line("Keep on", "", g));
+        v.push(self.where_line("Keep on", "", g, false));
+        if g.backup != Backup::Never {
+            v.push(match &g.save_dir {
+                Some(p) => choice("Save folder", &p.display().to_string(), ["Change", "Remove"], -1, move |a, k| if k == 0 { a.browse_saves(id) } else if let Some(i) = a.at(id) {
+                    a.lib.games[i].save_dir = None;
+                    a.save();
+                    a.back_up_saves(Some(id), false);
+                    a.fresh_lines();
+                }),
+                None => {
+                    let mut l = field("Save folder", "Paste a folder", &self.saves.folder_typed, "Add", move |a, got| match got { Got::Text(t) => a.saves.folder_typed = t, Got::Pick(0) => { let t = a.saves.folder_typed.clone(); a.set_save_folder(id, &t) } Got::Pick(_) => a.browse_saves(id) });
+                    l.add_beside("Browse");
+                    l
+                }
+            });
+        }
         if g.backup != Backup::Never { v.push(button("Newest backup", &self.kept_when(g), if self.saves.busy { "Working" } else { "Back up now" }, move |a| a.back_up_saves(Some(id), true))) }
         // every save in one list, whoever made it
         v.push(head("Saves"));
@@ -354,7 +392,7 @@ impl App {
             let mine: Vec<_> = games.iter().filter(|g| part(g) == n).collect();
             if mine.is_empty() { continue }
             v.push(head(&format!("{title} ({})", mine.len())));
-            for g in mine { v.push(match self.two_line(g, &g.name) { Some(l) if n == 0 => l, _ => self.where_line(&g.name, &if n < 3 { self.kept_when(g) } else { String::new() }, g) }) }
+            for g in mine { v.push(match self.two_line(g, &g.name) { Some(l) if n == 0 => l, _ => self.where_line(&g.name, &if n < 3 { self.kept_when(g) } else { String::new() }, g, self.kept(g).1 == "No saves found") }) }
         }
     }
     /// Opens the backups of the selected game: the small cloud was pressed.

@@ -7,6 +7,7 @@ enum Kind { /** the answers, and which one it is now */ Choice(Vec<String>, i32)
 pub struct Line { label: String, note: String, kind: Kind, /** answers below the words */ wide: bool, /** this answer is asked twice */ risky: Option<usize>, /** the answers are a list that opens */ drop: bool, /** buttons beside a field, and what it says while it is empty */ beside: Vec<String>, hint: String, picture: Option<Image>, act: Box<dyn Fn(&mut App, Got)> }
 impl Line {
     fn new(label: &str, note: &str, kind: Kind, act: impl Fn(&mut App, Got) + 'static) -> Self { Self { label: label.into(), note: note.into(), kind, wide: false, risky: None, drop: false, beside: vec![], hint: String::new(), picture: None, act: Box::new(act) } }
+    pub fn add_beside(&mut self, word: &str) { self.beside.push(word.into()) }
     pub fn wide(mut self) -> Self { self.wide = true; self }
     pub fn drop(mut self) -> Self { self.drop = true; self }
     /// Every answer is asked twice.

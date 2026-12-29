@@ -126,7 +126,7 @@ impl App {
     fn keep_trailer(&self) {
         let Some(g) = self.lib.games.get(self.sel) else { return };
         let (Some(Some(url)), dir, name) = (g.steam.and_then(|s| self.trailers.get(&s).cloned()), self.files(self.sel).dir().to_path_buf(), g.name.clone()) else { return };
-        if self.keep && self.s.keep_trailers && !trailer::kept(&dir) { let _ = self.net.send(Box::new(move || if let Err(e) = trailer::keep(&url, &dir, &crate::progress::Job::new(&format!("Trailer: {name}"))) { data::log(&format!("trailer of {name} was not kept: {e}")) })); }
+        if self.keep && self.s.keep_trailers && !trailer::kept(&dir) { let _ = self.net.send(Box::new(move || if let Err(e) = trailer::keep(&url, &dir, &{ let job = crate::progress::Job::new(&name); job.of("Trailer", "starting the download"); job }) { data::log(&format!("trailer of {name} was not kept: {e}")) })); }
     }
     /// A minimized window is silent.
     /// Behind a running game: nothing plays, nothing moves, and work waits.

@@ -32,6 +32,8 @@ pub struct Game {
     pub backup: Backup,
     /// The player chose that on this PC. Otherwise a game that another PC keeps in Google Drive is kept there from here too.
     pub chosen: bool,
+    /// A folder the player pointed at, for saves that Ludusavi does not find by itself.
+    pub save_dir: Option<PathBuf>,
     /// The song that was chosen for it: its id on YouTube, and its title.
     pub music: Option<(String, String)>,
     /// Pictures were looked for, and everything that exists was reached.
