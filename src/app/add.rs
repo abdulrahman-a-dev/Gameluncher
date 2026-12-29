@@ -81,6 +81,7 @@ impl App {
             "enter" => self.enter(),
             "back" => self.go_back(),
             "favorite" => self.favorite(),
+            "saves" => self.open_saves(at),
             "hide" => self.hide(),
             "trailer" => self.trailer_on_off(),
             "about" => self.to_about(),
@@ -165,6 +166,7 @@ impl App {
         self.follow(true);
         self.dress_add();
         self.save();
+        self.dress_kept();
         self.fetch_missing();
     }
 

@@ -340,7 +340,7 @@ ease = cubic-bezier(.2,.9,.25,1). spring and widen are defined in section 3. "Fa
 3. Score the rest: name close to the folder name, near the top of the folder, known engine layout. **Never use "the biggest exe"**: in Deltarune and Stardew Valley that is an installer.
 4. Unreal games have a small exe at the top and a big "-Shipping" exe deeper. Use the small one.
 5. One clear winner: Ready. Close scores, two copies, or two games in one folder: Not sure, and ask.
-6. Name: use a Steam id file in the folder if there is one, otherwise clean the folder name (drop versions, "AnkerGames", "Incl.ALL.DLC", dots, "(2)", and names of groups at the end such as "Kryoto"). If Steam has no game of that name, try again without the last words; only an equal name counts.
+6. Name: use a Steam id file in the folder if there is one, otherwise clean the folder name (drop versions, "AnkerGames", "Incl.ALL.DLC", dots, "(2)", and names of groups at the end such as "Kryoto"). If Steam has no game of that name, try again without the last words (not when the name has a ":", which no folder name can have); only an equal name counts.
 7. Match on Steam only when the cleaned names are equal; the exact spelling wins ("OneShot" before "One Shot"). Several matches: ask. An id found in the folder that Steam does not know is made up: match by name instead (Fae Farm). "OneShot" returned *OneShot: The Pancake Episode* first; the right one is id 420530.
 8. Check folders again at each start and offer new games.
 
@@ -384,7 +384,7 @@ Addresses that worked on 2026-12-28, none needs a key:
 
 IGDB was left out: it needs a secret that cannot safely ship inside a shared app.
 
-**Blurry pictures** (owner, 2026-12-29): Real-ESRGAN, model `realesrgan-x4plus`, on the player's graphics card, about 2.4 s for a picture. Chosen after comparing: the anime model made faces look like plastic. "Make it sharper" and "Undo sharper" in Edit for one picture; Settings > Pictures does all covers under 900 px high and backgrounds under 80% of the screen's height, by itself if turned on (off). The original is kept as `before-*`.
+**Blurry pictures** (owner, 2026-12-29): Real-ESRGAN, model `realesrgan-x4plus`, on the player's graphics card, about 2.4 s for a picture. Chosen after comparing: the anime model made faces look like plastic. "Sharpen this cover" and "Undo sharpening" in Edit for one picture; Settings > Pictures does all covers under 900 px high and backgrounds under 80% of the screen's height, by itself if turned on (off). The original is kept as `before-*`. Edit always says whether the picture in use is sharpened, from which size to which, and Settings how many are; "Undo all" there brings every original back (owner, 2026-12-29: it was not clear what was sharpened, and whether for one picture or all).
 
 ### Playing
 1. Launch animation, start the game.
@@ -402,11 +402,14 @@ A card at the top right for each thing that is downloaded or worked on (owner, 2
 Owner, 2026-12-29: saves and library, on this PC and in the player's own Google Drive. (`src/backup.rs`)
 - **Ludusavi** finds the saves (26 of the owner's 38 games, 477 MB, 17 s); the last 5 of each game stay. **rclone** copies to Google Drive.
 - After every game and when the launcher closes, once turned on (off). The library as one zip a day, the last ten stay.
-- Edit > Game puts one backup back. What it replaces is first kept in `before-restore`; if that fails nothing is replaced.
+- **A small cloud on each game's page, beside the playtime** (owner, 2026-12-29): a tick for "In Google Drive", an X for not, with the reason in two or three words; the X is red when something should be there and is not. A click opens **Edit > Saves**: what is backed up where and when, whether this game goes to the PC and Google Drive, only the PC, or never, going back to an older save, and deleting its backups here or there.
+- What is known about each game is in `backup.json`. Two entries of one game share their saves; the stricter choice counts. "Only this PC" and "Never" leave what is already there.
+- Going back to an older save: what it replaces is first kept in `before-restore`; if that fails nothing is replaced. An "Undo" button then brings it back.
+- Settings > Backup lists every game with the same choice.
 - Google asks on its own page. The launcher only sees files it made itself. The answer is kept by Windows, never in our files. The player uses their own Google ID (owner, 2026-12-29: Google turned them away at rclone's shared one): paste client ID and secret, press **Connect**, no Enter. The launcher asks Google whether the two are right. If so the boxes turn into a line "They work", the browser opens for the account, and the line says "Connected" only after Google Drive itself answered. If not, it says which one is wrong. A button opens a step by step page (`docs/google-id.html`).
 - Removing the launcher together with the library forgets the Google sign-in, but leaves the folder `backups`.
 - While a backup goes to Google Drive a small cloud shows at the top right; it turns into a tick when it is there, or says that it did not get there.
-- **The launcher deletes nothing in Google Drive by itself**: an empty new PC must not empty the only copy. The one exception is "Delete with all saves" below, asked twice.
+- **The launcher deletes nothing in Google Drive by itself**: an empty new PC must not empty the only copy. Only the player does, asked twice: "Delete with all saves" below, and "Delete its backups" in Edit > Saves, which also sets that game to "Only this PC".
 
 ### Storage
 Owner, 2026-12-29. Settings > Storage shows what each game, trailer and music file takes, and the room on each drive with a game folder. (`src/manage.rs`, `src/app/storage.rs`)

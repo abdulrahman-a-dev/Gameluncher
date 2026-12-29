@@ -6,7 +6,8 @@ use std::{fs, io::Cursor, path::{Path, PathBuf}};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind { Back, Cover, Logo, Icon }
-impl Kind { pub fn name(self) -> &'static str { match self { Self::Back => "back", Self::Cover => "cover", Self::Logo => "logo", Self::Icon => "icon" } } }
+impl Kind { pub fn name(self) -> &'static str { match self { Self::Back => "back", Self::Cover => "cover", Self::Logo => "logo", Self::Icon => "icon" } }
+    pub fn name_to_read(self) -> &'static str { match self { Self::Back => "background", k => k.name() } } }
 
 /// One picture that could be used.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,9 +35,11 @@ impl Files {
     }
     /// The picture as it was before it was made sharper.
     pub fn before(&self, k: Kind) -> Option<PathBuf> { ["jpg", "png", "webp"].iter().map(|e| self.dir.join(format!("before-{}.{e}", k.name()))).find(|p| p.exists()) }
+    /// Width and height, without reading the whole picture.
+    pub fn size_of(p: &Path) -> Option<(u32, u32)> { image::ImageReader::open(p).ok()?.with_guessed_format().ok()?.into_dimensions().ok() }
     /// Smaller than it is shown on a screen this high.
     pub fn small(&self, k: Kind, screen: u32) -> bool {
-        self.before(k).is_none() && self.path(k).and_then(|p| image::ImageReader::open(p).ok()?.with_guessed_format().ok()?.into_dimensions().ok()).is_some_and(|(_, h)| match k { Kind::Cover => h < 900, Kind::Back => h < screen * 8 / 10, _ => false })
+        self.before(k).is_none() && self.path(k).and_then(|p| Self::size_of(&p)).is_some_and(|(_, h)| match k { Kind::Cover => h < 900, Kind::Back => h < screen * 8 / 10, _ => false })
     }
     /// Draws the missing detail with Real-ESRGAN, on the graphics card. The picture there was is kept.
     pub fn sharpen(&self, k: Kind) -> Result<(), String> {

@@ -1,5 +1,5 @@
 // The bar, buttons and pop-ups. A theme sets its own colors and corners in `Look` and places these where it wants.
-import { App, Move, Find, Job, Pic, Setting, Song } from "app.slint";
+import { App, Move, Game, Find, Job, Pic, Setting, Song } from "app.slint";
 import { AboutSlint } from "std-widgets.slint";
 
 export global Look {
@@ -398,11 +398,11 @@ component EditGame inherits VerticalLayout {
     Rectangle { height: 22px; }
     HorizontalLayout {
         alignment: start; spacing: 8px;
-        for name[i] in ["Background", "Cover", "Logo", "Music", "Game"]: PopBtn { name: "tab-" + i; text: name; on: App.edit-tab == i; clicked => { App.edit-tab-to(i); } }
+        for name[i] in ["Background", "Cover", "Logo", "Music", "Game", "Saves"]: PopBtn { name: "tab-" + i; text: name; on: App.edit-tab == i; clicked => { App.edit-tab-to(i); } }
     }
     Rectangle { height: 18px; }
     if App.edit-tab == 3: Songs {}
-    if App.edit-tab == 4: Options {}
+    if App.edit-tab >= 4: Options {}
     if App.edit-tab < 3: Rectangle {
         height: Math.ceil((App.pics.length + 1) / cols) * 224px;
         for pic[i] in App.pics: PicCell {
@@ -472,6 +472,35 @@ component Progress inherits VerticalLayout {
     }
 }
 
+// a cloud with an arrow up (1), a tick (2), an X (3, and 4 in red), or a "!" (5) in it
+export component CloudIcon inherits Path {
+    in property <int> shows;
+    in property <color> ink: Look.ink;
+    in property <color> good: Look.accent;
+    width: 28px; height: self.width; viewbox-width: 24; viewbox-height: 24; stroke-width: 1.7px; stroke-line-cap: round; stroke-line-join: round;
+    stroke: shows == 2 ? good : shows >= 4 ? #ff8a7a : ink;
+    commands: "M 6.5 19.5 A 4.5 4.5 0 0 1 6.2 10.5 A 6 6 0 0 1 17.8 9 A 5.3 5.3 0 0 1 17.5 19.5 Z "
+        + (shows == 2 ? "M 8.6 14 L 11 16.4 L 15.4 12" : shows == 5 ? "M 12 10.5 V 14 M 12 16.6 V 16.7" : shows >= 3 ? "M 10 12.2 L 14 16.2 M 14 12.2 L 10 16.2" : "M 12 17 V 11.5 M 9.6 13.8 L 12 11.4 L 14.4 13.8");
+}
+// where the saves of a game are backed up, on its page. A click opens all about it
+export component Kept inherits Rectangle {
+    in property <Game> game;
+    in property <color> ink: Look.ink;
+    in property <color> quiet: Look.quiet;
+    in property <bool> shown: true;
+    visible: game.kept > 0 && shown;
+    width: row.preferred-width; height: App.full ? 46px : 34px; border-radius: Look.corner;
+    background: touch.has-hover ? ink.with-alpha(0.12) : transparent;
+    animate background { duration: Move.f(150ms); }
+    row := HorizontalLayout {
+        padding-left: 8px; padding-right: 10px; spacing: App.full ? 10px : 7px;
+        VerticalLayout { alignment: center; CloudIcon { width: App.full ? 28px : 22px; shows: game.kept; ink: quiet; good: ink; } }
+        Text { text: game.kept-word; color: game.kept == 2 ? ink : quiet; font-size: App.full ? 17px : 13.2px; vertical-alignment: center; }
+    }
+    touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { App.action("saves", root.absolute-position.x + root.width / 2, root.absolute-position.y + root.height / 2); } }
+    Spot { name: "kept"; layer: 1; live: root.visible; ink: root.ink; pushed => { App.action("saves", root.absolute-position.x + root.width / 2, root.absolute-position.y + root.height / 2); } }
+}
+
 // the backup on its way to Google Drive: a cloud with an arrow, then a tick in it
 component Cloud inherits Rectangle {
     property <int> state: App.cloud;
@@ -487,15 +516,7 @@ component Cloud inherits Rectangle {
         padding-left: 14px; padding-right: 18px; spacing: 10px;
         VerticalLayout {
             alignment: center;
-            Rectangle {
-                width: App.full ? 34px : 28px; height: self.width;
-                Path {
-                    width: 100%; height: 100%; viewbox-width: 24; viewbox-height: 24; stroke-width: 1.7px; stroke-line-cap: round; stroke-line-join: round;
-                    stroke: shows == 2 ? Look.accent : shows == 3 ? #ff8a7a : Look.ink;
-                    commands: "M 6.5 19.5 A 4.5 4.5 0 0 1 6.2 10.5 A 6 6 0 0 1 17.8 9 A 5.3 5.3 0 0 1 17.5 19.5 Z "
-                        + (shows == 2 ? "M 8.6 14 L 11 16.4 L 15.4 12" : shows == 3 ? "M 12 10.5 V 14 M 12 16.6 V 16.7" : "M 12 17 V 11.5 M 9.6 13.8 L 12 11.4 L 14.4 13.8");
-                }
-            }
+            CloudIcon { width: App.full ? 34px : 28px; shows: root.shows == 3 ? 5 : root.shows; }
         }
         Text { text: shows == 2 ? "Saved to Google Drive" : shows == 3 ? "Not copied to Google Drive" : "Copying to Google Drive"; color: Look.ink; font-size: App.full ? 17px : 14px; font-weight: 600; vertical-alignment: center; }
     }

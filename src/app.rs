@@ -343,7 +343,7 @@ impl App {
         self.rows.push(Value::Struct(Struct::from_iter([
             ("name".into(), Value::String(x.name.as_str().into())), ("line".into(), Value::String(x.line(now, data::day).into())),
             ("hours".into(), Value::String(if x.seconds == 0 { "New".into() } else { format!("{} played", library::hours(x.seconds)) }.into())), ("when".into(), Value::String(when.into())),
-            ("cover".into(), img(&empty)), ("tall".into(), img(&empty)), ("bloom".into(), img(&empty)), ("logo".into(), img(&empty)), ("icon".into(), img(&empty)), ("favorite".into(), Value::Bool(x.favorite)), ("hidden".into(), Value::Bool(x.hidden)), ("accent-deep".into(), color([0.3; 3])),
+            ("cover".into(), img(&empty)), ("tall".into(), img(&empty)), ("bloom".into(), img(&empty)), ("logo".into(), img(&empty)), ("icon".into(), img(&empty)), ("favorite".into(), Value::Bool(x.favorite)), ("kept".into(), num(0.)), ("kept-word".into(), Value::String("".into())), ("hidden".into(), Value::Bool(x.hidden)), ("accent-deep".into(), color([0.3; 3])),
             ("accent".into(), color([0.5; 3])), ("on-accent".into(), color([0.043, 0.051, 0.063])), ("glow".into(), color([0.; 3])),
             ("slot".into(), num(i as f32)), ("shown".into(), Value::Bool(true)), ("jump".into(), Value::Bool(false)), ("fresh".into(), Value::Bool(fresh)),
         ])));
@@ -705,6 +705,7 @@ pub fn run(settings: Option<Settings>) -> R<()> {
     if full || first != "glow" { a.mode(full) }
     // hours were copied from Playnite before every single time played was kept: once more, without asking again
     if keep && !a.driven && a.lib.games.iter().any(|g| g.played > 0) && a.lib.games.iter().all(|g| g.plays.is_empty()) && a.copy_plays() { a.save() }
+    a.first_look();
     a.played();
     a.jumps();
     if keep && !a.driven && a.s.updates { a.look_for_update(false) }

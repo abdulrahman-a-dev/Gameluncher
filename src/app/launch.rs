@@ -71,6 +71,7 @@ impl App {
         self.dress_stats();
         self.save();
         self.jumps();
+        self.dress_kept();
         // the saves are new now
         if self.s.backup { self.back_up_saves(if let [(_, s)] = &over[..] { Some(s.game) } else { None }, false) }
         if let Some((i, problem)) = back {

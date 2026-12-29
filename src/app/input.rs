@@ -231,7 +231,7 @@ impl App {
         self.by_keys(true);
         if self.popup_on {
             let settings = self.popup == "settings";
-            let (at, n) = match self.popup { "settings" => (self.part, settings::PARTS.len()), "edit" => (self.edit.tab, edit::GAME + 1), _ => return };
+            let (at, n) = match self.popup { "settings" => (self.part, settings::PARTS.len()), "edit" => (self.edit.tab, edit::SAVES + 1), _ => return };
             let to = (at as isize + by).rem_euclid(n as isize) as usize;
             if settings { self.settings_to(to) } else { self.edit_tab(to) }
             return self.focus(&format!("{}-{to}", if settings { "part" } else { "tab" }))

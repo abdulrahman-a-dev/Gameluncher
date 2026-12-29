@@ -133,7 +133,7 @@ pub fn time(t: &str) -> Option<i64> {
     Some(crate::stats::day_of(n(0, 4)?, n(5, 7)?, n(8, 10)?) * 86400 + n(11, 13)? * 3600 + n(14, 16)? * 60 + n(17, 19)?)
 }
 /// A throwaway data folder has its own: a test must never touch what the player saved.
-fn kept_as(name: &str) -> String { if std::env::var_os("GAMELUNCHER_DATA").is_some() { format!("{name} ({})", dir().display()) } else { name.into() } }
+pub fn kept_as(name: &str) -> String { if std::env::var_os("GAMELUNCHER_DATA").is_some() { format!("{name} ({})", dir().display()) } else { name.into() } }
 /// What the player trusts us with, kept by Windows itself, never in our files.
 pub fn secret(name: &str) -> Option<String> {
     use windows::Win32::Security::Credentials::*;

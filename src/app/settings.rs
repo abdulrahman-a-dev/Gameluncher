@@ -17,6 +17,8 @@ pub fn choice<S: Into<String>>(label: &str, note: &str, options: impl IntoIterat
     Line::new(label, note, Kind::Choice(options.into_iter().map(Into::into).collect(), now), move |a, g| if let Got::Pick(k) = g { act(a, k) })
 }
 pub fn button(label: &str, note: &str, word: &str, act: impl Fn(&mut App) + 'static) -> Line { choice(label, note, [word], -1, move |a, _| act(a)) }
+/// Only words.
+pub fn info(label: &str, note: &str) -> Line { choice(label, note, [""; 0], -1, |_, _| {}) }
 /// One button that says how it is now.
 pub fn switch(label: &str, note: &str, on: bool, act: impl Fn(&mut App, bool) + 'static) -> Line { choice(label, note, [if on { "On" } else { "Off" }], -1, move |a, _| act(a, !on)) }
 /// Hears every change at once, so it needs no Enter. It must not dress the lines: the player is still typing.
@@ -104,14 +106,17 @@ impl App {
         let paths = |v: &[PathBuf]| v.iter().map(|p| format!("{}   ×", p.display())).collect::<Vec<_>>();
         let (n, hidden) = (self.lib.folders.len(), self.lib.games.iter().filter(|g| g.hidden).count());
         let mut v = vec![
-            choice("Game folders", "A click takes one off the list. Its games stay in the library.", paths(&self.lib.folders).into_iter().chain(["Add a folder".into(), "Look for new games".into()]), -1, move |a, k| match k {
+            info("How games are found", "Steam games are read from Steam's own list of what is installed on this PC. You don't sign in, and they start through Steam. For all other games, the launcher looks in the game folders below for the file that starts each one."),
+            info("Epic, GOG and other stores", "Their lists are not read. Add the folder where a store installs its games, and they are found like any other game. They start directly, without the store's app, so a game that insists on that app may not start."),
+            choice("Game folders", "Every folder inside one of these counts as a game. A click takes one off the list. Its games stay in the library.", paths(&self.lib.folders).into_iter().chain(["Add a folder".into(), "Look for new games".into()]), -1, move |a, k| match k {
                 k if k < n => { let p = a.lib.folders[k].clone(); a.folder(p, false) }
                 k if k == n => a.choose_path(true, |a, p| { a.folder(p, true); a.dress_settings() }),
                 _ => { let (w, h) = a.size(); a.action("add", [w / 2., h / 2.]) }
             }).wide(),
-            switch("Look for new games at every start", "", self.s.look_at_start, |a, on| a.s.look_at_start = on),
+            info("How a game gets its pictures and description", "From its page on Steam, even if you got it elsewhere. Steam's list gives the page number, or a small file in the game's folder does (steam_appid.txt or steam_emu.ini). Without either, the Steam store is searched for exactly its name, then without the last one or two words, because folder names often have extra ones. If it is wrong or missing, press \"Wrong game?\" in Edit on that game."),
+            switch("Look for new games at every start", "New ones are shown to you first. Nothing is added without asking.", self.s.look_at_start, |a, on| a.s.look_at_start = on),
             choice("Sort by", "", ["Last played", "Name", "Playtime"], self.s.sort as i32, |a, k| a.s.sort = [Sort::Played, Sort::Name, Sort::Playtime][k]),
-            button("Playtime from Playnite", "Copies it once. Playnite stays unchanged, and has to be closed.", "Copy playtime", App::copy_playnite),
+            button("Playtime from Playnite", "Copies your hours once, for games with the same name or Steam page. Playnite stays unchanged, and has to be closed.", "Copy playtime", App::copy_playnite),
         ];
         if hidden > 0 { v.push(button("Hidden games", &format!("{hidden} hidden"), "Show them", |a| { a.close_popup(); if a.show != Show::Hidden { a.show(Show::Hidden) } })) }
         if !self.lib.ignored.is_empty() { v.push(choice("Left out", "Not offered as new games. A click offers one again.", paths(&self.lib.ignored), -1, |a, k| { a.lib.ignored.remove(k); a.look_for_games() }).wide()) }
@@ -123,11 +128,9 @@ impl App {
             else { text("SteamGridDB key", "More pictures to choose from. Make a free key on steamgriddb.com, in your account's settings.", "", |a, t| a.new_grid_key(t)) };
         let mut v = vec![key];
         if art::grid_key().is_some() { v.extend([first("Covers", 1), first("Backgrounds", 0), first("Logos", 2)]) }
-        v.extend([
-            choice("Pictures of all games", "Pictures you chose from your own files always stay", ["Look for missing ones", "Get all again"], -1, |a, k| { a.fetch_again(k == 1); a.say("Looking for pictures") }),
-            self.sharpen_line(),
-            button("Space on this PC", if self.used.is_empty() { "Counting" } else { &self.used }, "Clear prepared copies", App::clear_made),
-        ]);
+        v.push(choice("Pictures of all games", "They come from Steam, also for games you did not get there. Pictures you chose from your own files always stay.", ["Look for missing ones", "Get all again"], -1, |a, k| { a.fetch_again(k == 1); a.say("Looking for pictures") }));
+        v.extend(self.sharpen_lines());
+        v.push(button("Space on this PC", &format!("{}. Prepared copies are small versions made for speed. They come back by themselves.", if self.used.is_empty() { "Counting" } else { &self.used }), "Clear prepared copies", App::clear_made));
         v
     }
     fn new_grid_key(&mut self, t: String) {
@@ -177,7 +180,7 @@ impl App {
             switch("Full screen when a controller is used", "", self.s.pad_full, |a, on| a.s.pad_full = on),
             switch("Icon beside the clock", "Closing the window then only hides it", self.s.tray, |a, on| a.s.tray = on),
             choice("While a game runs", "Closed, it takes no memory and comes back when the game ends", ["Close", "Minimize", "Stay"], self.s.while_playing as i32, |a, k| a.s.while_playing = k as u8),
-            choice("Your library", "Games, hours, settings, pictures and music in one zip file", ["Back up", "Restore"], -1, |a, k| if k == 0 { a.choose_path(true, |a, p| a.back_up(p)) } else { a.choose_path(false, |a, p| a.restore(p)) }),
+            choice("Your library", "Games, hours, settings, pictures and music in one zip file, for example for a new PC. Saves of games are not in it: those are in Backup.", ["Back up", "Restore"], -1, |a, k| if k == 0 { a.choose_path(true, |a, p| a.back_up(p)) } else { a.choose_path(false, |a, p| a.restore(p)) }),
             choice("The launcher's own files", &data::dir().display().to_string(), ["Open the folder", "Open the log"], -1, |_, k| shell::open(&if k == 0 { data::dir().to_path_buf() } else { data::dir().join("log.txt") })),
         ];
         if update::possible() {
@@ -214,7 +217,7 @@ impl App {
     }
 
     /// The lines on the screen now: a section of Settings, or the Game tab of Edit.
-    fn lines(&self) -> Vec<Line> { match self.popup { "edit" => self.game_lines(), "ask" => self.ask_lines(), _ => PARTS[self.part].1(self) } }
+    fn lines(&self) -> Vec<Line> { match self.popup { "edit" if self.edit.tab == edit::SAVES => self.save_lines(), "edit" => self.game_lines(), "ask" => self.ask_lines(), _ => PARTS[self.part].1(self) } }
     /// Rows change in place, so the focus and a half written text stay where they are.
     pub fn dress_settings(&self) {
         let v: Vec<Value> = self.lines().into_iter().enumerate().map(|(n, l)| {

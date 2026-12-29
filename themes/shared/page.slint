@@ -1,6 +1,6 @@
 // The open game: picture, trailer, logo, buttons and description. One page in three shapes, so every theme shows the same things.
 import { App, Move, Game, Block, Bar12, CrossFade } from "app.slint";
-import { Look, Btn, Spot, Shut } from "parts.slint";
+import { Look, Btn, Spot, Shut, Kept } from "parts.slint";
 
 // round button with a speaker; it stretches into a volume slider
 component Sound inherits Rectangle {
@@ -141,8 +141,9 @@ export component GamePage inherits Rectangle {
             y: (whole ? window-height - (App.full ? 170px : 118px) : art-h + 26px) + (1 - controls-in) * controls-rise;
             opacity: controls-in;
             play := PageBtn { x: 0px; name: "play"; text: "Play"; does: "play"; main: true; play: true; deep: false; }
-            VerticalLayout {
-                x: play.width + 20px; alignment: center;
+            Kept { x: play.width + 20px + played.preferred-width + 18px; y: (parent.height - self.height) / 2; game: game; ink: ink; quiet: quiet; shown: !side && root.live; }
+            played := VerticalLayout {
+                x: play.width + 20px; alignment: center; width: self.preferred-width;
                 Text { text: game.hours; color: ink; font-size: text; font-weight: 700; line-height-factor: 1.4 / Look.natural; }
                 Text { text: game.when; color: quiet; font-size: text * 0.88; line-height-factor: 1.4 / Look.natural; }
             }
@@ -163,6 +164,7 @@ export component GamePage inherits Rectangle {
                 Text { height: 21px; vertical-alignment: center; text: game.hours; color: ink; font-weight: 700; }
                 Text { height: 18.5px; vertical-alignment: center; text: game.when; color: quiet; font-size: 13.2px; }
             }
+            if side && game.kept > 0: HorizontalLayout { alignment: start; padding-left: -6px; Kept { game: game; ink: ink; quiet: quiet; shown: root.live; } }
             if side: FlexboxLayout {
                 spacing: 8px;
                 PageBtn { name: "favorite"; text: "Favorite"; does: "favorite"; star: game.favorite ? 2 : 1; }

@@ -33,7 +33,6 @@ impl App {
         v.push(text("New collection", "Collections can be chosen in the bar", "", |a, t| if !t.trim().is_empty() { a.collect_into(t.trim()) }));
         v.push(switch("Trailer", "", !g.no_trailer, |a, on| { if let Some((_, g)) = a.game() { g.no_trailer = !on } a.page_game() }));
         v.push(switch("Music", "", !g.no_music, |a, on| if let Some((_, g)) = a.game() { g.no_music = !on }));
-        v.extend(self.save_lines());
         if !g.dir.as_os_str().is_empty() { v.push(button("Its folder", &show(&g.dir), "Open", |a| if let Some((_, g)) = a.game() { shell::open(&g.dir) })) }
         v.push(button("Take it out of the library", "Deletes its hours, pictures and music here. The game itself stays on your PC.", "Remove", |a| { let id = a.edit.id; a.close_popup(); a.take_out(id, true) }).risky(0));
         v.push(button("Delete the game", "Removes its files from this PC. You are asked first, also about its saves.", "Delete", |a| { let id = a.edit.id; a.ask_about(id, false) }));

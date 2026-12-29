@@ -28,6 +28,8 @@ pub struct Game {
     pub no_trailer: bool,
     pub no_music: bool,
     pub collections: Vec<String>,
+    /// Where its saves are backed up.
+    pub backup: Backup,
     /// The song that was chosen for it: its id on YouTube, and its title.
     pub music: Option<(String, String)>,
     /// Pictures were looked for, and everything that exists was reached.
@@ -40,6 +42,9 @@ pub struct Game {
 #[serde(default)]
 pub struct Library { pub games: Vec<Game>, next: u32, pub folders: Vec<PathBuf>, pub ignored: Vec<PathBuf> }
 
+/// Drive: on this PC, and in Google Drive once that is connected.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+pub enum Backup { #[default] Drive, Here, Never }
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
 pub enum Sort { #[default] Played, Name, Playtime }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]

@@ -50,7 +50,9 @@ fn fits(stem: &str, name: &str) -> i32 {
 const JUNK: [&str; 24] = ["ankergames", "incl", "repack", "early", "kryoto", "steamrip", "steamunlocked", "fitgirl", "dodi", "elamigos", "igggames", "igg", "ovagames", "gamesdrive", "onlinefix", "repacks", "gogunlocked", "gog", "skidrow", "tenoke", "razor1911", "multi", "x64", "win64"];
 const GROUPS: [&str; 10] = ["RUNE", "CODEX", "PLAZA", "EMPRESS", "RELOADED", "CPY", "FLT", "HOODLUM", "DARKSiDERS", "P2P"];
 /// The same name without its last word, then without the last two. Numbers stay: "Slime Rancher" is another game than "Slime Rancher 2".
+/// A name with ":" never was a folder, so nothing foreign is at its end: "Army Men: Sarge's Heroes" is not "Army Men".
 pub fn shorter(name: &str) -> Vec<String> {
+    if name.contains(':') { return vec![] }
     let w: Vec<&str> = name.split_whitespace().collect();
     let number = |w: &str| w.chars().any(|c| c.is_ascii_digit()) || w.chars().all(|c| "IVX".contains(c));
     (1..=2).take_while(|&n| w.len() >= n + 2 && !number(w[w.len() - n])).map(|n| w[..w.len() - n].join(" ").trim_end_matches([' ', '-', ':', ',']).to_string()).collect()
@@ -334,7 +336,7 @@ mod tests {
     fn a_shorter_name_is_still_the_game() {
         assert_eq!(shorter("Petit Planet Game"), ["Petit Planet"]);
         assert_eq!(shorter("Mad Max Best Copy"), ["Mad Max Best", "Mad Max"]);
-        for n in ["Slime Rancher 2", "Hades II", "Factorio", "Big Walk"] { assert!(shorter(n).is_empty(), "{n}") }
+        for n in ["Army Men: Sarge's Heroes", "Slime Rancher 2", "Hades II", "Factorio", "Big Walk"] { assert!(shorter(n).is_empty(), "{n}") }
         assert!(same_name("Horizon Forbidden West", "Horizon Forbidden West Complete Edition") && same_name("God of War Ragnarok", "God of War Ragnarök"));
         assert!(!same_name("Slime Rancher", "Slime Rancher 2") && !same_name("Hollow Knight", "Hollow Knight: Silksong") && !same_name("Edition", ""));
     }

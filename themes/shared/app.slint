@@ -20,6 +20,8 @@ export struct Game {
     fresh: bool,        // just added: rise into place
     favorite: bool,
     hidden: bool,
+    kept: int,          // its saves: 0 say nothing, 1 being backed up now, 2 in Google Drive, 3 not there, 4 not there and they should be
+    kept-word: string,  // "In Google Drive", "Only on this PC"
 }
 
 // one piece of a game's description
@@ -152,7 +154,7 @@ export global App {
     // Edit
     in property <string> edit-title;
     in property <string> edit-note;
-    in property <int> edit-tab;          // 0 background, 1 cover, 2 logo, 3 music, 4 the game itself: its lines are in `settings`
+    in property <int> edit-tab;          // 0 background, 1 cover, 2 logo, 3 music, 4 the game itself, 5 its saves: their lines are in `settings`
     in property <[Pic]> pics;
     in property <string> sharp-word;     // what the button for a blurry picture says, or ""
     in property <string> steam-page;

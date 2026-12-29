@@ -9,6 +9,7 @@ pub struct Editing { /** a picture of this game is being made sharper */ sharpen
 const TABS: [Kind; 3] = [Kind::Back, Kind::Cover, Kind::Logo];
 pub const MUSIC: usize = 3;
 pub const GAME: usize = 4;
+pub const SAVES: usize = 5;
 
 /// Which look at the pop-up this is. Downloads for an earlier one stop, so they do not hold up the next.
 static ROUND: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -89,7 +90,7 @@ impl App {
         self.edit.round = next_round();
         self.edit.pics.clear();
         self.edit.rows.set_vec(vec![]);
-        let Some(&k) = TABS.get(tab) else { self.dress_edit(); return if tab == GAME { self.saves_anew(); self.fresh_lines() } else { self.songs_tab() } };
+        let Some(&k) = TABS.get(tab) else { self.dress_edit(); return if tab >= GAME { self.saves_anew(); self.fresh_lines() } else { self.songs_tab() } };
         let (g, round) = (self.lib.games[i].clone(), self.edit.round);
         // the one in use is there at once, also without internet
         if let Some(bytes) = self.files(i).path(k).and_then(|p| std::fs::read(p).ok()) {
@@ -166,10 +167,17 @@ impl App {
         let p = &self.edit.pics[n];
         let used = self.at(self.edit.id).and_then(|i| self.lib.games[i].from.get(TABS[self.edit.tab].name()));
         Value::Struct(Struct::from_iter([
-            ("picture".into(), Value::Image(Default::default())), ("label".into(), Value::String(p.choice.label.as_str().into())), ("size".into(), Value::String(p.size.as_str().into())),
+            ("picture".into(), Value::Image(Default::default())), ("label".into(), Value::String(p.choice.label.as_str().into())), ("size".into(), Value::String(match self.sharp_from(n) { Some((w, h)) if !p.size.is_empty() => format!("{}, sharpened from {w} × {h}", p.size), _ => p.size.clone() }.into())),
             ("chosen".into(), Value::Bool(chosen || used.map_or(n == 0 && p.choice.url.is_empty(), |u| *u == p.choice.url))),
             ("gone".into(), Value::Bool(p.bytes.is_none() && p.size.is_empty())),
         ]))
+    }
+    /// The size it had, if picture `n` is the one in use and was sharpened.
+    fn sharp_from(&self, n: usize) -> Option<(u32, u32)> {
+        let (i, k) = (self.at(self.edit.id)?, *TABS.get(self.edit.tab)?);
+        let f = self.files(i);
+        // only the file in use was redrawn; it is always the first, until another one is chosen
+        (n == 0 && self.edit.pics[0].bytes.as_ref()?.len() as u64 == f.path(k)?.metadata().ok()?.len()).then(|| f.before(k)).flatten().and_then(|p| art::Files::size_of(&p))
     }
     pub fn choose_pic(&mut self, n: usize) {
         let Some(p) = self.edit.pics.get(n) else { return };
@@ -189,10 +197,45 @@ impl App {
         self.save();
     }
     // ---- blurry pictures
-    pub fn sharpen_line(&self) -> super::settings::Line {
-        use super::settings::{button, choice};
-        if !SHARPENER.here() { return button("Blurry pictures", &format!("Real-ESRGAN makes small covers and backgrounds sharp, on your own graphics card. A free program from github.com/xinntao ({} MB).", SHARPENER.mb), "Download and turn on", |a| a.with_tool(&SHARPENER, |a| { a.s.sharpen = true; a.save(); a.sharpen_all(true) })) }
-        choice("Blurry pictures", "Small covers and backgrounds are made sharp. Edit on a game does it for one picture, and undoes it.", [if self.s.sharpen { "By itself: On" } else { "By itself: Off" }, "Look for some now"], -1, |a, k| if k == 0 { a.s.sharpen = !a.s.sharpen } else { a.sharpen_all(true) })
+    /// Settings > Pictures: for all games at once.
+    pub fn sharpen_lines(&self) -> Vec<super::settings::Line> {
+        use super::settings::{button, choice, switch};
+        let what = "Real-ESRGAN draws the missing detail on your own graphics card. Small covers and backgrounds then look sharp instead of blurry.";
+        if !SHARPENER.here() { return vec![button("Sharpen blurry pictures", &format!("{what} A free program from github.com/xinntao ({} MB). Turning it on sharpens the small pictures of all games. For one picture only, use Edit on that game.", SHARPENER.mb), "Download and turn on", |a| a.with_tool(&SHARPENER, |a| { a.s.sharpen = true; a.save(); a.sharpen_all(true) }))] }
+        let n = |k: Kind| { let f = (0..self.lib.games.len()).map(|i| self.files(i)).filter(|f| f.path(k).is_some()).collect::<Vec<_>>(); (f.iter().filter(|f| f.before(k).is_some()).count(), f.len()) };
+        let ((c, of_c), (b, of_b)) = (n(Kind::Cover), n(Kind::Back));
+        vec![
+            switch("Sharpen blurry pictures by itself", &format!("{what} {}", if self.s.sharpen { "On: this covers all games, also ones you add later. Pictures that are already large enough are left alone." } else { "Off: pictures stay as they were downloaded. You can still sharpen a single one in Edit on its game." }), self.s.sharpen, |a, on| { a.s.sharpen = on; if on { a.sharpen_all(true) } }),
+            choice("Sharpened now", &format!("{c} of {of_c} covers and {b} of {of_b} backgrounds. Edit on a game shows which of its pictures are. \"Undo all\" brings back every original and turns the switch above off."), ["Sharpen all small ones once", "Undo all"], -1, |a, k| if k == 0 { a.sharpen_all(true) } else { a.s.sharpen = false; a.sharpen_none() }).wide(),
+        ]
+    }
+    /// Every original comes back.
+    fn sharpen_none(&mut self) {
+        if !self.keep { return }
+        let list: Vec<_> = (0..self.lib.games.len()).map(|i| (self.lib.games[i].id, self.files(i))).collect();
+        std::thread::spawn(move || {
+            let mut n = 0;
+            for (id, f) in list {
+                let mut any = false;
+                for k in TABS { if let Some(b) = f.before(k).and_then(|p| std::fs::read(p).ok()) { match f.put(k, &b) { Ok(()) => { n += 1; any = true } Err(e) => data::log(&format!("original {}: {e}", k.name())) } } }
+                if any { later(move |a| if let Some(i) = a.at(id) { a.new_pictures(i) }) }
+            }
+            later(move |a| { a.say(&if n == 0 { "No picture was sharpened".into() } else { format!("{n} original picture{} back", if n == 1 { " is" } else { "s are" }) }); a.dress_settings() });
+        });
+    }
+    /// What the picture in use is: as it came, or redrawn.
+    fn pic_story(&self) -> String {
+        let (Some(i), Some(&k)) = (self.at(self.edit.id), TABS.get(self.edit.tab)) else { return String::new() };
+        let (f, what) = (self.files(i), k.name_to_read());
+        let size = |p: Option<PathBuf>| p.and_then(|p| art::Files::size_of(&p)).map(|(w, h)| format!("{w} × {h}"));
+        let Some(now) = size(f.path(k)) else { return format!("This game has no {what} yet. Choose one below.") };
+        if let Some(old) = size(f.before(k)) { return format!("The {what} in use is sharpened: it was {old} and was redrawn as {now}. \"Undo sharpening\" brings the original back.") }
+        if self.edit.sharpening == Some(self.edit.id) { return format!("Redrawing this {what}. This takes a few seconds.") }
+        format!("The {what} in use is the original, {now}, not sharpened.{}", match k {
+            Kind::Logo => "",
+            _ if f.small(k, self.screen.1) => " It is small for your screen and may look blurry. The button below sharpens only this one picture.",
+            _ => " It is large enough for your screen.",
+        })
     }
     /// Every cover and background that is too small for this screen.
     fn sharpen_all(&mut self, loud: bool) {
@@ -209,7 +252,7 @@ impl App {
                 later(move |a| if let Some(i) = a.at(id) { a.new_pictures(i) });
             }
             let n = todo.len() - bad;
-            later(move |a| a.say(&if bad == 0 { format!("{n} picture{} made sharper", if n == 1 { "" } else { "s" }) } else { format!("{bad} pictures could not be made sharper") }));
+            later(move |a| { a.dress_settings(); a.say(&if bad == 0 { format!("{n} picture{} made sharper", if n == 1 { "" } else { "s" }) } else { format!("{bad} pictures could not be made sharper") }) });
         });
     }
     /// The button under the pictures: sharper, or back to how it was.
@@ -274,16 +317,17 @@ impl App {
     pub fn dress_edit(&self) {
         self.set("pics", Value::Model(ModelRc::from(self.edit.rows.clone())));
         self.set("edit-tab", num(self.edit.tab as f32));
-        self.set("edit-note", Value::String(if self.edit.tab == GAME { "Every change is kept at once." } else if self.edit.tab == MUSIC { "Search YouTube, listen, and choose the one to download." } else { "The size under each picture is its real size." }.into()));
+        let story = self.pic_story();
+        self.set("edit-note", Value::String(if self.edit.tab == GAME { "Every change is kept at once." } else if self.edit.tab == SAVES { "Only about this game. Settings > Backup shows all of them." } else if self.edit.tab == MUSIC { "Search YouTube, listen, and choose the one to download." } else { &story }.into()));
         self.set("steam-matches", add::texts(self.edit.matches.iter().map(|m| m.1.clone())));
         let page = self.at(self.edit.id).and_then(|i| self.lib.games[i].steam).map_or("Not matched with a game on Steam".into(), |id| format!("Steam game {id}"));
         self.set("steam-page", Value::String(page.into()));
         let word = match (self.at(self.edit.id), TABS.get(self.edit.tab)) {
-            _ if self.edit.sharpening.is_some() => "Working",
-            (Some(i), Some(&k)) if self.keep => { let f = self.files(i); if f.path(k).is_none() { "" } else if f.before(k).is_some() { "Undo sharper" } else { "Make it sharper" } }
-            _ => "",
+            _ if self.edit.sharpening.is_some() => "Working".into(),
+            (Some(i), Some(&k)) if self.keep => { let f = self.files(i); if f.path(k).is_none() { String::new() } else if f.before(k).is_some() { "Undo sharpening".into() } else { format!("Sharpen this {}{}", k.name_to_read(), if SHARPENER.here() { String::new() } else { format!(" ({} MB download)", SHARPENER.mb) }) } }
+            _ => String::new(),
         };
-        self.set("sharp-word", Value::String(if word == "Make it sharper" && !SHARPENER.here() { format!("Make it sharper ({} MB download)", SHARPENER.mb) } else { word.into() }.into()));
+self.set("sharp-word", Value::String(word.into()));
     }
 }
 /// The same row with the picture it already had.
