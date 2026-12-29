@@ -3,6 +3,7 @@ name = "gameluncher"
 version = "0.2.0"
 edition = "2024"
 description = "A smooth game launcher for Windows"
+license = "GPL-3.0-only"
 # where new versions come from. Without it the launcher does not look for any
 repository = "https://github.com/abdulrahman-a-dev/Gameluncher"
 

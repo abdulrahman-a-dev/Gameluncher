@@ -455,7 +455,7 @@ In the user's app data folder: one library file (saved safely, one backup), one 
 - Broken theme: say what is wrong and use Glow.
 
 ## 11. Technology
-**Pure Rust with Slint** (owner chose pure Rust; Slint is proposed). Checked: Slint 1.19.1, `slint-interpreter` loads `.slint` files while the app runs, which is what lets other people make themes. Free for desktop apps that say they use Slint, so Settings shows "Made with Slint". **Open before sharing the app** (found 2026-12-28): the same free license "does not permit the distribution of Application that exposes the APIs, in part or in total, of the Software". Themes that other people write in Slint's language may count as that. Using it yourself is fine. Ways out: ask Slint, publish the launcher under GPL 3, or ship without "Add a theme". Slint has official video and wgpu examples. Controllers: `gilrs`.
+**Pure Rust with Slint** (owner chose pure Rust; Slint is proposed). Checked: Slint 1.19.1, `slint-interpreter` loads `.slint` files while the app runs, which is what lets other people make themes. Free for desktop apps that say they use Slint, so Settings shows "Made with Slint". **License: GPL 3** (owner, 2026-12-30), for the launcher and for its use of Slint: Slint's free license for closed apps does not allow one that lets others write themes in its language. The owner also accepts that the Google ID and secret inside the installer can be read. Slint has official video and wgpu examples. Controllers: `gilrs`.
 
 **Theme = a folder:** `theme.json` (name, maker, version, modes, how a game opens), `theme.slint` (layout, colors, motion), pictures and fonts.
 - The app gives every theme the same data and actions. Themes only decide look and movement.
@@ -503,7 +503,7 @@ Suggested crates (proposed, check current versions): `slint`, `slint-interpreter
 5. Play, watcher, playtime, Playnite copy. (built 2026-12-28; the Playnite reader found 30 games in a copy of the owner's library, 21 with hours. Playnite must be closed while its hours are copied)
 6. Trailers with sound, descriptions, music search, listening and download. (built 2026-12-28; **yt-dlp itself is not tested**: it is not on the owner's PC, a stand-in answered instead)
 7. All settings and customization (9b), app behavior (9c). (built 2026-12-28; **not tested by hand yet**: a real controller with vibration and changed buttons, the tray icon, starting with Windows. All text is still in the code where it is used, not in one place for translation)
-8. Theme guide, installer, updates, polish. (built 2026-12-28: `docs/theme-guide.txt`, whose example a test loads as the starter theme; `release.ps1`; install, update over a running launcher and removal tested in a throwaway folder. Open: the Slint license question in section 11, which comes before the first release, and an update from one real release to the next)
+8. Theme guide, installer, updates, polish. (built 2026-12-28: `docs/theme-guide.txt`, whose example a test loads as the starter theme; `release.ps1`; install, update over a running launcher and removal tested in a throwaway folder. Open: the first release, **only after the owner has tried 0.2.0 and says yes**, and an update from one real release to the next)
 
 Each step ends with something the owner can open and try, committed in git. Compare each screen with its picture in `docs/shots/`, and each movement with the mockup, before calling it done. The mockup is done only when the owner says so: motion is judged by eye, so show it, do not just report numbers.
 
