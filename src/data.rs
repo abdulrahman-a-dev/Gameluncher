@@ -39,6 +39,9 @@ pub struct Settings {
     pub keep_trailers: bool,
     pub music: bool,
     pub music_volume: f64,
+    /// Full screen: music, and the trailer, of the game that is only rested on.
+    pub hover_music: bool,
+    pub hover_trailer: bool,
     /// One hue for every game, or -1: from each cover.
     pub accent: i32,
     /// Width of a cover in the grid, and in the full screen row.
@@ -84,7 +87,7 @@ pub struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new(), sort: Default::default(), edge: 0, shine: false, while_playing: 0, trailers: true, trailer_delay: 1., keep_trailers: false, music: true, music_volume: 0.3,
+        Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new(), sort: Default::default(), edge: 0, shine: false, while_playing: 0, trailers: true, trailer_delay: 1., keep_trailers: false, music: true, music_volume: 0.3, hover_music: true, hover_trailer: false,
             accent: -1, cover: 172., row: 210., names: true, hours: true, blur: 50., dark: 0.72, size: 1., speed: 1., calm: None, orbit: true, camera: 1, clicks: false, look_at_start: true, grid_first: [false; 3],
             keys: BTreeMap::new(), pads: BTreeMap::new(), icons: 0, repeat_after: 0.38, repeat_every: 0.09, rumble: false, starts: 0, pad_full: false, tray: false, updates: true, backup: false, backup_to: None, sharpen: false }
     }

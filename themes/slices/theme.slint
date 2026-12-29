@@ -48,6 +48,11 @@ export component Theme inherits Window {
             opacity: on ? 0 : touch.has-hover ? 0.25 : 0.5;
             animate opacity { duration: Move.f(App.fast ? 100ms : 400ms); easing: Move.css; }
         }
+        // the trailer of the game that is rested on, across the middle of its slice
+        if on && App.video-on && !App.open: Image {
+            y: (parent.height - self.height) / 2; width: parent.width; height: self.width * 9 / 16;
+            source: App.video; image-fit: cover;
+        }
         Text {
             x: (parent.width - self.width) / 2;
             y: parent.height - 80px - self.width / 2 - self.height / 2;

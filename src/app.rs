@@ -16,6 +16,7 @@ mod proof;
 mod saves;
 mod settings;
 mod songs;
+mod storage;
 mod themes;
 use {page::Cut, proof::Script};
 
@@ -63,7 +64,7 @@ struct App {
     lib: Library, games: Vec<Tile>, show: Show, add: add::Adding, edit: edit::Editing, fetching: std::collections::HashSet<u32>, popup: &'static str, popup_on: bool, said: u32, fresh_until: f64,
     rows: Rc<VecModel<Value>>, slices: Rc<VecModel<Value>>,
     sel: usize, query: String, count: usize,
-    held: Held<i8>, last_pick: f64, fast_until: f64, fast: bool,
+    held: Held<i8>, /** right stick, -1 to 1 */ roll: f32, cloud: i32, cloud_round: u32, storage: storage::Storage, last_pick: f64, fast_until: f64, fast: bool,
     camera: Camera, following: Follow, /** the selected game was in view on the last picture */ in_view: bool, /** the selected game, its slot, and where that was on the last picture of the grid */ stood: Option<(usize, usize, f32)>, wheel: bool, mouse: (f64, f64), mouse_moved: bool,
     picked_at: f64, quick: bool, rims: [wgpu::Texture; 3], lit: [i32; 3], lit_now: usize,
     slice_at: f64, slice_time: f32, slice_curve: [f32; 4], slide_at: f64, slide_new: bool, list_wide: f32, glide_until: f64,
@@ -155,7 +156,7 @@ impl App {
         self.back();
         for d in [1, -1, 2, 3] { if let Some(n) = self.neighbor(d) { self.fetch_back((n, self.cut())) } }
         if !self.fast { self.ready_page() }
-        if self.open { self.page_picture(true); self.page_game() }
+        if self.open { self.page_picture(true); self.page_game() } else if self.full { self.rest() }
     }
 
     // ---- backgrounds: decoded before they are needed, the last ones kept
@@ -400,6 +401,7 @@ impl App {
         if self.keys_on { self.keyboard(false) }
         let theme = if full { &self.s.theme_full } else { &self.s.theme_normal }.clone();
         if let Err(e) = self.look(&theme, full) { data::log(&format!("theme {theme}: {e}")) }
+        self.rest();
     }
     /// Notes where the window is. A full screen or maximized window keeps the place it goes back to.
     fn remember(&mut self) {
@@ -422,6 +424,7 @@ impl App {
     }
     fn dress(&mut self) {
         self.dress_progress();
+        self.set("cloud", num(self.cloud as f32));
         self.dress_looks();
         self.dress_collections();
         self.set("games", Value::Model(ModelRc::from(self.rows.clone())));
@@ -556,6 +559,8 @@ impl App {
             let (f, a) = if p < 0.3 { (0.18 * p / 0.3, 1.) } else { let e = ((p - 0.3) / 0.55).min(1.); (0.18 + 0.32 * e, 1. - e) };
             self.g.draw(soft, tall, Effect { mode: 1., soft: f, alpha: a, ..Default::default() });
         }
+        // the right stick reads the description
+        if self.roll != 0. && self.open && !self.popup_on && !self.keys_on && !(self.opens() == Opens::Always && self.peek) { self.scroll_page(-self.roll * 1.4 * h * dt); moving = true }
         moving |= self.page_frame(now, dt);
         if moving {
             // straight to the window: Slint's own request goes through a 6 ms timer, which beats against a 165 Hz screen
@@ -678,7 +683,7 @@ pub fn run(settings: Option<Settings>) -> R<()> {
     let sel = lib.games.iter().position(|x| x.name == s.selected).unwrap_or(0);
     let mut a = App {
         s, keep, driven: arg("--drive"), g: g.clone(), inst, looks, theme: first.clone(), full: false, themes, calm: false, sharp: 1., away: false, within: String::new(), newer: None, sure: None, catching: None, used: String::new(), lib, games: vec![], show: Show::All, add: Default::default(), edit: Default::default(), fetching: Default::default(), popup: "", popup_on: false, said: 0, fresh_until: 0., rows: Default::default(), slices: Default::default(), sel, query: String::new(), count: 0,
-        held: Held::default(), last_pick: -9., fast_until: 0., fast: false, camera: Camera::default(), following: Follow::No, in_view: true, stood: None, wheel: false, mouse: (0., 0.), mouse_moved: false,
+        held: Held::default(), roll: 0., cloud: 0, cloud_round: 0, storage: Default::default(), last_pick: -9., fast_until: 0., fast: false, camera: Camera::default(), following: Follow::No, in_view: true, stood: None, wheel: false, mouse: (0., 0.), mouse_moved: false,
         picked_at: 0., quick: false, rims, lit: [-1; 3], lit_now: 0, slice_at: 0., slice_time: 0.55, slice_curve: EASE, slide_at: -9., slide_new: false, list_wide: 0., glide_until: 0., screen,
         page: Camera::default(), page_moves: false, page_b: false, page_shown: None, about_at: 0., about_id: None, about_rows: Default::default(), about_left: Default::default(), player_asked: false, closed_at: 0., launching: false,
         focus: String::new(), in_page: false, by_keys: false, level: false, before: vec![], want: 0, ask: 0, push: 0, reveal: 0, done: 0, keys_on: false, keys_search: false, typed: String::new(), pad: false, sony: false, awake: true, peek: false, trail: vec![], aiming: false, wait_hover: None,
@@ -717,7 +722,7 @@ pub fn run(settings: Option<Settings>) -> R<()> {
             RedrawRequested => { app(|a| { let g = a.g.clone(); if let Some(s) = &mut a.script { s.asked(&g) } }); }
             CursorMoved { position: p, .. } => { app(|a| a.mouse_at(p.x, p.y)); }
             ScaleFactorChanged { .. } => { app(|a| a.rescale()); }
-            Focused(on) => { app(|a| { a.awake = *on; if !on { a.held.clear() } a.asleep() }); }
+            Focused(on) => { app(|a| { a.awake = *on; if !on { a.held.clear(); a.roll = 0. } a.asleep() }); }
             DroppedFile(p) => { let p = p.clone(); app(|a| a.dropped(p)); }
             _ => {}
         }

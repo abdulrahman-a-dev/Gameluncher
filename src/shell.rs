@@ -11,6 +11,21 @@ fn explorer_gets_backslashes() { assert_eq!(native(Path::new(r"C:\a\docs/x.txt")
 
 pub fn open(p: &Path) { if let Err(e) = std::process::Command::new("explorer.exe").arg(native(p)).spawn() { data::log(&format!("{} was not opened: {e}", p.display())) } }
 
+/// A program or an address, as a double click would.
+pub fn start(what: &str, args: &str) -> Result<(), String> { execute(what.as_ref(), args, false) }
+/// Waits until it has ended. Windows asks first if it needs to be administrator.
+pub fn run_and_wait(what: &Path, args: &str) -> Result<(), String> { execute(what.as_os_str(), args, true) }
+fn execute(what: &std::ffi::OsStr, args: &str, wait: bool) -> Result<(), String> {
+    let (what, args) = (HSTRING::from(what), HSTRING::from(args));
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let mut i = SHELLEXECUTEINFOW { cbSize: size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS, lpFile: PCWSTR(what.as_ptr()), lpParameters: PCWSTR(args.as_ptr()), nShow: SW_SHOWNORMAL.0, ..Default::default() };
+        ShellExecuteExW(&mut i).map_err(|e| e.message())?;
+        if !i.hProcess.is_invalid() { if wait { WaitForSingleObject(i.hProcess, 600_000); } let _ = CloseHandle(i.hProcess); }
+    }
+    Ok(())
+}
+
 /// Is Windows set to show no animations?
 pub fn calm() -> bool {
     let mut on = BOOL(1);

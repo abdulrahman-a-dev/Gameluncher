@@ -6,6 +6,7 @@ mod backup;
 mod data;
 mod gfx;
 mod library;
+mod manage;
 mod motion;
 mod music;
 mod net;

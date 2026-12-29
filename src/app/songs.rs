@@ -23,7 +23,7 @@ impl App {
         let want = match &self.tunes.listen {
             _ if away => None,
             Some((_, url)) => url.clone().map(|u| (u, 0.7)),
-            None if self.open && self.keep && self.s.music && !loud => self.lib.games.get(self.sel).filter(|g| !g.no_music && g.music.is_some()).and_then(|_| music::kept(self.files(self.sel).dir())).map(|p| (p.display().to_string(), self.s.music_volume)),
+            None if (self.open || self.full && self.s.hover_music) && self.keep && self.s.music && !loud => self.lib.games.get(self.sel).filter(|g| !g.no_music && g.music.is_some()).and_then(|_| music::kept(self.files(self.sel).dir())).map(|p| (p.display().to_string(), self.s.music_volume)),
             None => None,
         };
         if want == self.tunes.now { return }
@@ -40,7 +40,7 @@ impl App {
     // ---- the Music tab
     pub fn songs_tab(&mut self) {
         let Some(i) = self.at(self.edit.id) else { return };
-        let words = format!("{} soundtrack", self.lib.games[i].name);
+        let words = format!("{} main theme", self.lib.games[i].name);
         self.find_songs(&words);
     }
     pub fn find_songs(&mut self, words: &str) {
@@ -184,7 +184,7 @@ impl App {
                 }
                 if stop.load(Relaxed) { return }
                 if with_music && g.music.is_none() && !g.no_music {
-                    match music::search(&format!("{} soundtrack", g.name)) {
+                    match music::search(&format!("{} main theme", g.name)) {
                         Ok(l) => if let Some(s) = music::sure(&g.name, &l).cloned() { if music::download(&s.id, f.dir(), &Job::new(&format!("Music: {}", g.name))).is_ok() { later(move |a| a.has_song(g.id, s)) } else { failed += 1 } },
                         Err(_) => failed += 1,
                     }

@@ -83,6 +83,66 @@ fn keep_saves(lib: &Library, to: &Path, names: &[String]) -> Result<u64, String>
     if !bad.is_empty() { return Err(format!("some saves of {} could not be read", bad.join(", "))) }
     Ok(v["overall"]["processedGames"].as_u64().unwrap_or(0))
 }
+/// What one game has saved here.
+pub struct Found { pub name: String, pub files: Vec<PathBuf>, pub keys: Vec<String> }
+/// Every file and registry key Ludusavi would back up for it. Another game with the same saves is a reason to say no.
+pub fn found(id: u32) -> Result<Found, String> {
+    let (s, lib): (Settings, Library) = (data::load(&data::dir().join("settings.json")), data::load(&data::dir().join("library.json")));
+    let all: Vec<&Game> = lib.games.iter().collect();
+    let names = titles(&lib, &all)?;
+    let i = all.iter().position(|g| g.id == id).ok_or("It is not in the library")?;
+    let name = names[i].clone().ok_or("Ludusavi does not know where this game keeps its saves")?;
+    if let Some(o) = (0..all.len()).find(|&o| o != i && names[o].as_deref() == Some(&name)) { return Err(format!("{} uses the same saves, so they are left alone", all[o].name)) }
+    let v = ludusavi(&lib, &["backup".as_ref(), "--preview".as_ref(), "--api".as_ref(), "--path".as_ref(), saves(&s).as_os_str(), name.as_ref()])?;
+    let keys = |what: &str| v["games"][&name][what].as_object().into_iter().flatten().map(|x| x.0.clone()).collect::<Vec<_>>();
+    Ok(Found { files: keys("files").iter().map(|p| PathBuf::from(p.replace('/', "\\"))).collect(), keys: keys("registry"), name })
+}
+/// "Software\\Maker\\Game" for a key that is one game's own, and nothing for one that could hold more.
+fn own_key(k: &str) -> Option<String> {
+    let parts: Vec<&str> = k.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+    let [hive, software, rest @ ..] = &parts[..] else { return None };
+    let shared = ["microsoft", "classes", "wow6432node", "policies"];
+    (hive.eq_ignore_ascii_case("HKEY_CURRENT_USER") && software.eq_ignore_ascii_case("Software") && rest.len() >= 2 && !shared.contains(&rest[0].to_lowercase().as_str())).then(|| format!("Software\\{}", rest.join("\\")))
+}
+/// Removes a game's saves, its backups here, and those in Google Drive. There is no way back.
+pub fn forget(f: &Found) -> Result<(), String> {
+    let _turn = Turn::wait().ok_or("another backup does not end")?;
+    let (s, lib): (Settings, Library) = (data::load(&data::dir().join("settings.json")), data::load(&data::dir().join("library.json")));
+    let windows = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_default();
+    for p in f.files.iter().filter(|p| p.is_absolute() && !crate::manage::inside(p, &windows)) {
+        let _ = std::fs::remove_file(p);
+        // folders it leaves empty go too; one with anything in it stays
+        for d in p.ancestors().skip(1).take(2) { if std::fs::remove_dir(d).is_err() { break } }
+    }
+    for k in f.keys.iter().filter_map(|k| own_key(k)) {
+        use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW};
+        let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &windows::core::HSTRING::from(k)) };
+    }
+    // Ludusavi names the folder after the game, with "_" for what a folder cannot be called
+    let mut there = vec![f.name.replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "_")];
+    for base in [saves(&s), folder(&s).join("before-restore")] {
+        if !base.exists() { continue }
+        let v = ludusavi(&lib, &["backups".as_ref(), "--api".as_ref(), "--path".as_ref(), base.as_os_str(), f.name.as_ref()])?;
+        let Some(at) = v["games"][&f.name]["backupPath"].as_str().map(|p| PathBuf::from(p.replace('/', "\\"))) else { continue };
+        if !crate::manage::inside(&at, &base) || crate::manage::same(&at, &base) { continue }
+        if base == saves(&s) && let Some(n) = at.file_name() { there[0] = n.to_string_lossy().into_owned() }
+        std::fs::remove_dir_all(&at).map_err(|e| format!("its backups could not be removed: {e}"))?;
+    }
+    let _ = std::fs::remove_dir_all(saves(&s).join(&there[0]));
+    if signed_in() { purge(&there[0])? }
+    Ok(())
+}
+/// Takes one game's backups out of Google Drive.
+fn purge(name: &str) -> Result<(), String> {
+    // never more than one game's folder
+    if name.trim_matches(['.', ' ']).is_empty() || name.contains(['/', '\\']) { return Ok(()) }
+    let mut c = RCLONE.run();
+    let there = drive(&mut c)?;
+    let o = c.arg("purge").arg(format!("{there}/saves/{name}")).args(["--contimeout", "15s", "--retries", "2"]).stdin(Stdio::null()).output().map_err(|e| format!("rclone: {e}"))?;
+    // 3: it is not there, which is what was wanted
+    if o.status.success() || o.status.code() == Some(3) { Ok(()) } else { Err("its backups in Google Drive could not be removed".into()) }
+}
+
 /// The backups of one game: the name of each, and when it was made in seconds since 1970. The newest first.
 pub fn list(id: u32) -> Result<Vec<(String, i64)>, String> {
     let (s, lib): (Settings, Library) = (data::load(&data::dir().join("settings.json")), data::load(&data::dir().join("library.json")));
@@ -130,7 +190,13 @@ const TOKEN: &str = "Gameluncher Google Drive";
 pub const OWN: &str = "Gameluncher Google ID";
 pub fn signed_in() -> bool { data::secret(TOKEN).is_some() }
 pub fn sign_out() -> Result<(), String> { data::set_secret(TOKEN, "") }
-fn own() -> Option<(String, String)> { data::secret(OWN)?.split_once(' ').map(|(a, b)| (a.trim().into(), b.trim().into())) }
+/// What is typed so far, kept as "ID secret": either half may still be missing.
+pub fn typed() -> (String, String) { data::secret(OWN).and_then(|s| s.split_once(' ').map(|(a, b)| (a.to_string(), b.to_string()))).unwrap_or_default() }
+pub fn keep_own(id: &str, secret: &str) -> Result<(), String> {
+    let (id, secret) = (id.trim(), secret.trim());
+    data::set_secret(OWN, &if id.is_empty() && secret.is_empty() { String::new() } else { format!("{id} {secret}") })
+}
+fn own() -> Option<(String, String)> { Some(typed()).filter(|(a, b)| !a.is_empty() && !b.is_empty()) }
 
 /// Google asks in the browser. The answer is kept by Windows, never in our files.
 pub fn sign_in(stop: &AtomicBool) -> Result<(), String> {
@@ -155,18 +221,22 @@ pub fn sign_in(stop: &AtomicBool) -> Result<(), String> {
 }
 fn token(conf: &str) -> Option<&str> { conf.lines().find_map(|l| l.strip_prefix("token = ")).map(str::trim).filter(|t| t.starts_with('{')) }
 
-/// Copies what is new, `up` to Google Drive or back. Never deletes: a new, empty PC must not empty the one good copy.
-fn cloud(dir: &Path, up: bool, job: &Job) -> Result<(), String> {
-    let mut c = RCLONE.run();
+/// Tells rclone how to reach the player's Google Drive, and gives the launcher's folder there.
+fn drive(c: &mut Command) -> Result<String, String> {
     c.env("RCLONE_CONFIG", "");
-    let there = match std::env::var("GAMELUNCHER_CLOUD") {
+    Ok(match std::env::var("GAMELUNCHER_CLOUD") {
         Ok(p) => p, // a folder instead of Google, for tests
         Err(_) => {
             c.env("RCLONE_CONFIG_GAMELUNCHER_TYPE", "drive").env("RCLONE_CONFIG_GAMELUNCHER_SCOPE", "drive.file").env("RCLONE_CONFIG_GAMELUNCHER_TOKEN", data::secret(TOKEN).ok_or("not signed in")?);
             if let Some((id, secret)) = own() { c.env("RCLONE_CONFIG_GAMELUNCHER_CLIENT_ID", id).env("RCLONE_CONFIG_GAMELUNCHER_CLIENT_SECRET", secret); }
             "gameluncher:Gameluncher".into()
         }
-    };
+    })
+}
+/// Copies what is new, `up` to Google Drive or back. Never deletes: a new, empty PC must not empty the one good copy.
+fn cloud(dir: &Path, up: bool, job: &Job) -> Result<(), String> {
+    let mut c = RCLONE.run();
+    let there = drive(&mut c)?;
     let (from, to) = if up { (dir.as_os_str(), there.as_ref()) } else { (AsRef::<OsStr>::as_ref(&there), dir.as_os_str()) };
     c.arg("copy").arg(from).arg(to).args(["--exclude", "/before-restore/**", "--exclude", "new.zip", "--use-json-log", "--stats", "300ms", "--stats-log-level", "NOTICE", "--contimeout", "15s", "--retries", "2"]);
     // coming back, a newer file here stays
@@ -194,6 +264,11 @@ pub fn fetch(job: &Job) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_games_own_key_is_removed() {
+        assert_eq!(own_key("HKEY_CURRENT_USER/Software/Maker/Game").as_deref(), Some("Software\\Maker\\Game"));
+        for k in ["HKEY_CURRENT_USER/Software/Maker", "HKEY_CURRENT_USER/Software/Microsoft/Windows", "HKEY_LOCAL_MACHINE/Software/Maker/Game", "HKEY_CURRENT_USER/Environment/A/B", ""] { assert_eq!(own_key(k), None, "{k}") }
+    }
     #[test]
     fn reads_what_the_tools_say() {
         let v = json!({ "games": { "Mad Max": { "backups": [{ "name": "backup-1.zip", "when": "1970-01-01T00:01:00Z" }, { "name": "backup-2.zip", "when": "1970-01-02T00:00:00.5Z" }, { "when": 1 }] } } });
@@ -245,5 +320,17 @@ mod tests {
         fetch(&job).unwrap();
         restore(7, &list(7).unwrap()[0].0).unwrap();
         assert_eq!(std::fs::read_to_string(&save).unwrap(), "level 2");
+        // deleted with all its saves: the save, its backups here, and in the cloud
+        cloud(&folder(&s), true, &job).unwrap();
+        let in_cloud = sky.join("saves").join(name.replace(':', "_"));
+        assert!(in_cloud.exists(), "Ludusavi's folder name is the game's, with _ for what cannot be in one");
+        let f = found(7).unwrap();
+        assert!(f.name == name && f.files.iter().any(|p| crate::manage::same(p, &save)), "{:?}", f.files);
+        forget(&f).unwrap();
+        assert!(!save.exists() && !folder(&s).join("saves").join(name.replace(':', "_")).exists());
+        purge(&name.replace(':', "_")).unwrap();
+        assert!(!in_cloud.exists() && sky.join("library").exists());
+        purge("").unwrap();
+        assert!(sky.join("saves").exists(), "never more than one game");
     }
 }

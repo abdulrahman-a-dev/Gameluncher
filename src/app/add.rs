@@ -32,6 +32,7 @@ impl App {
         self.held.clear();
         if self.keys_on { self.keyboard(false) }
         if !self.popup_on { self.before.push(self.focus.clone()); self.focus(""); }
+        if !self.open { self.stop_trailer() }
         self.want = 3;
         (self.popup, self.popup_on) = (what, true);
         self.feel(1);
@@ -46,6 +47,7 @@ impl App {
         self.focus(&f);
         self.set("popup-on", Value::Bool(false));
         self.closed();
+        if !self.open && self.full { self.rest() }
         self.inst.window().request_redraw();
     }
     fn closed(&mut self) { (self.sure, self.catching) = (None, None); if self.popup == "edit" { self.hush(); edit::next_round(); self.edit = Default::default(); } }

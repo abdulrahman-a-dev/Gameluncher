@@ -35,7 +35,8 @@ impl App {
         v.push(switch("Music", "", !g.no_music, |a, on| if let Some((_, g)) = a.game() { g.no_music = !on }));
         v.extend(self.save_lines());
         if !g.dir.as_os_str().is_empty() { v.push(button("Its folder", &show(&g.dir), "Open", |a| if let Some((_, g)) = a.game() { shell::open(&g.dir) })) }
-        v.push(button("Take it out of the library", "Deletes its hours, pictures and music here. The game itself stays on your PC.", "Remove", App::remove_game).risky(0));
+        v.push(button("Take it out of the library", "Deletes its hours, pictures and music here. The game itself stays on your PC.", "Remove", |a| { let id = a.edit.id; a.close_popup(); a.take_out(id, true) }).risky(0));
+        v.push(button("Delete the game", "Removes its files from this PC. You are asked first, also about its saves.", "Delete", |a| { let id = a.edit.id; a.ask_about(id, false) }));
         v
     }
     fn rename(&mut self, t: String) {
@@ -79,15 +80,15 @@ impl App {
         self.set("collection", num(at as f32));
         self.set("collections", add::texts(if all.is_empty() { vec![] } else { [vec!["All games".to_string()], all].concat() }));
     }
-    fn remove_game(&mut self) {
-        let Some(i) = self.at(self.edit.id) else { return };
+    /// `stays`: its folder is left on the PC, so a later scan must not offer it again.
+    pub fn take_out(&mut self, id: u32, stays: bool) {
+        let Some(i) = self.at(id) else { return };
         let dir = self.files(i).dir().to_path_buf();
-        self.close_popup();
         self.open_game(false);
         self.tune();
         let g = self.lib.games.remove(i);
         // or it would be offered as new at the next start
-        if !g.dir.as_os_str().is_empty() && !self.lib.ignored.contains(&g.dir) { self.lib.ignored.push(g.dir) }
+        if stays && !g.dir.as_os_str().is_empty() && !self.lib.ignored.contains(&g.dir) { self.lib.ignored.push(g.dir) }
         self.games.remove(i);
         self.rows.remove(i);
         self.slices.remove(i);
@@ -100,7 +101,7 @@ impl App {
         if let Err(e) = self.look(&theme, self.full) { data::log(&format!("theme {theme}: {e}")) }
         self.dress_collections();
         self.save();
-        self.say(&format!("{} is out of your library", g.name));
+        if stays { self.say(&format!("{} is out of your library", g.name)) }
         // its music may still be fading out
         if self.keep { launch::after(1500, move |_| { let _ = std::fs::remove_dir_all(dir); }) }
     }

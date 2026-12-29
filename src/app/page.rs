@@ -27,6 +27,8 @@ impl App {
 
     pub fn open_game(&mut self, on: bool) {
         if on == self.open || on && self.games.get(self.sel).is_none_or(|g| !g.shown) { return }
+        // a trailer that already plays behind the list goes on behind the page
+        let going = (on && self.full && self.s.hover_trailer && self.trailer == 3 && self.clip.is_none()).then_some(self.opened_at);
         self.open = on;
         self.set("glide", num(500.));
         self.glide_until = self.now() + 0.6 / self.pace() as f64;
@@ -41,6 +43,11 @@ impl App {
             }
             self.page_picture(false);
             self.page_game();
+            if let Some(at) = going {
+                (self.trailer, self.opened_at) = (3, at);
+                self.set("video-on", Value::Bool(true));
+                if let Some(p) = &self.player { p.send(Cmd::Play) }
+            }
             self.to_page(true);
         } else {
             if let Some(p) = &self.player { p.send(Cmd::Stop) }
@@ -48,6 +55,7 @@ impl App {
             let closed = self.now();
             self.closed_at = closed;
             slint::Timer::single_shot(std::time::Duration::from_secs(10), move || { app(|a| if !a.open && a.closed_at == closed { a.set("video", Value::Image(Default::default())); (a.player, a.pictures, a.player_asked) = (None, vec![], false) }); });
+            if self.full && self.s.hover_trailer { self.closed_at = -1. }
             (self.trailer, self.clip) = (0, None);
             self.set("video-on", Value::Bool(false));
             self.set("clip-at", num(-1.));
@@ -57,9 +65,24 @@ impl App {
         (self.page, self.page_moves) = (Camera::default(), false);
         self.set("page-scroll", num(0.));
         self.set("open", Value::Bool(on));
-        if !on { self.tune() }
+        if !on { self.tune(); self.tunes.due = self.now() + 0.4 }
         // a slice widens until it is the page, so the list has to go along
         if self.list() == List::Strips { self.following = Follow::Middle } else { self.follow(on) }
+        self.inst.window().request_redraw();
+    }
+    /// Nothing that played before goes on.
+    pub fn stop_trailer(&mut self) {
+        (self.trailer, self.clip) = (0, None);
+        if let Some(p) = &self.player { p.send(Cmd::Pause) }
+        self.set("video-on", Value::Bool(false));
+    }
+    /// Full screen, a game that is only rested on: its music and trailer start over after a moment.
+    pub fn rest(&mut self) {
+        if self.open { return }
+        self.stop_trailer();
+        self.opened_at = self.now();
+        self.tunes.due = self.now() + 0.6;
+        if !self.full { self.tune() }
         self.inst.window().request_redraw();
     }
     /// The open page is about the selected game now: trailer and description start over, after a moment of rest.
@@ -251,9 +274,10 @@ impl App {
         if let Some(v) = self.about_left.pop_front() { self.about_rows.push(v); busy = true }
         // resting on a game: its description is ready before the game is opened
         if !self.open && !self.fast && now - self.picked_at > 0.6 { self.show_about() }
-        if !self.open { return busy }
-        if self.about_at > 0. { if now >= self.about_at { self.about_at = 0.; self.show_about() } else { busy = true } }
         if self.tunes.due > 0. { if now >= self.tunes.due { self.tune() } else { busy = true } }
+        let resting = self.full && self.s.hover_trailer && self.opens() != Opens::Always && !self.popup_on && !self.launching && !self.away;
+        if !self.open && !resting { return busy }
+        if self.about_at > 0. { if now >= self.about_at { self.about_at = 0.; self.show_about() } else { busy = true } }
         for (i, on) in SEEN.take() { if on { self.seen.insert(i); } else { self.seen.remove(&i); } }
         if !self.about_pics.is_empty() && !self.launching { if now - self.opened_at > 1.2 && self.about_left.is_empty() { self.fetch_about_pics() } else { busy = true } }
         // one player for all: the trailer, or once that is scrolled away, the description's video in the middle of the window

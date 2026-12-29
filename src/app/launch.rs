@@ -11,6 +11,7 @@ impl App {
             return self.choose_path(false, |a, p| a.moved(p));
         }
         if self.keep && play::sessions().1.contains(&g.id) { return self.say(&format!("{} is already running", g.name)) }
+        if self.storage.busy == Some(g.id) { return self.say(&format!("Wait until {} is done", g.name)) }
         let (id, keep) = (g.id, self.keep);
         self.launching = true;
         self.held.clear();

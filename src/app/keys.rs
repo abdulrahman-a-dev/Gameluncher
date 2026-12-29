@@ -3,9 +3,10 @@ use super::*;
 use slint::platform::Key;
 
 /// Action, its words, its key and its button. Enter and Esc always open and go back.
-pub const ACTIONS: [(&str, &str, &str, &str); 7] = [
-    ("enter", "Open or press", "Enter", "a"), ("back", "Back", "Esc", "b"), ("favorite", "Favorite", "", "x"), ("search", "Search", "", "view"),
-    ("full", "Full screen on and off", "F11", "y"), ("settings", "Settings", "", "menu"), ("mute", "Trailer sound on and off", "", ""),
+pub const ACTIONS: [(&str, &str, &str, &str); 9] = [
+    ("enter", "Open or press", "Enter", "a"), ("back", "Back", "Esc", "b"), ("favorite", "Favorite", "", "x"), ("search", "Search", "", "y"),
+    ("full", "Full screen on and off", "F11", "view"), ("settings", "Settings", "", "menu"), ("mute", "Trailer sound on and off", "", ""),
+    ("prev", "Jump back, or the game before", "Page up", "lb"), ("next", "Jump on, or the next game", "Page down", "rb"),
 ];
 /// Keys that write nothing: letters start a search.
 const KEYS: [(Key, &str); 18] = [(Key::F1, "F1"), (Key::F2, "F2"), (Key::F3, "F3"), (Key::F4, "F4"), (Key::F5, "F5"), (Key::F6, "F6"), (Key::F7, "F7"), (Key::F8, "F8"), (Key::F9, "F9"), (Key::F10, "F10"), (Key::F11, "F11"), (Key::F12, "F12"),
@@ -59,12 +60,13 @@ impl App {
     /// The buttons in the hints: the six with a picture by their name, others in words.
     pub fn dress_pads(&self) {
         self.set("buttons", num(self.like_sony() as i32 as f32));
-        self.set("pads", add::texts(ACTIONS.iter().take(6).map(|a| { let b = self.bound(a.0, true); if PADS[..6].iter().any(|p| p.0 == b) { b.into() } else { pad_name(b, self.like_sony()).into() } })));
+        self.set("pads", add::texts(ACTIONS.iter().take(6).chain(&ACTIONS[7..]).map(|a| { let b = self.bound(a.0, true); if PADS[..6].iter().any(|p| p.0 == b) { b.into() } else { pad_name(b, self.like_sony()).into() } })));
     }
     /// What a key or button is set to do.
     pub fn act(&mut self, id: &str) {
         match id {
             "enter" => self.enter(), "back" => self.go_back(), "full" => self.mode(!self.full), "mute" => self.mute(),
+            "prev" => self.jump(-1), "next" => self.jump(1),
             _ if self.popup_on => {}
             "favorite" => self.favorite(),
             "settings" => { let (w, h) = self.size(); self.action("settings", [w / 2., h / 2.]) }
@@ -80,13 +82,13 @@ mod tests {
     #[test]
     fn a_button_does_one_thing() {
         let mut m = Map::new();
-        give(&mut m, "favorite", "y", true).unwrap();
-        assert_eq!((of(&m, "favorite", true), of(&m, "full", true), who(&m, "x", true)), ("y", "x", Some("full")));
+        give(&mut m, "favorite", "view", true).unwrap();
+        assert_eq!((of(&m, "favorite", true), of(&m, "full", true), who(&m, "x", true)), ("view", "x", Some("full")));
         assert_eq!(give(&mut m, "mute", "a", true), Err("enter"), "A must go on opening something");
         assert_eq!(of(&m, "enter", true), "a");
-        give(&mut m, "mute", "rb", true).unwrap();
-        give(&mut m, "enter", "rb", true).unwrap();
-        assert_eq!((of(&m, "enter", true), of(&m, "mute", true)), ("rb", "a"));
+        give(&mut m, "mute", "lt", true).unwrap();
+        give(&mut m, "enter", "lt", true).unwrap();
+        assert_eq!((of(&m, "enter", true), of(&m, "mute", true)), ("lt", "a"));
         for a in ACTIONS { assert!(a.0 == "mute" || !of(&m, a.0, true).is_empty()) }
     }
 }

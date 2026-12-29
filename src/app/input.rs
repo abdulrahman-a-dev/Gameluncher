@@ -72,7 +72,9 @@ pub fn listen() {
     std::thread::spawn(|| {
         use gilrs::{Axis, Button, EventType::*, Gilrs};
         let mut g = match Gilrs::new() { Ok(g) => g, Err(e) => return data::log(&format!("no controllers: {e}")) };
-        let mut stick = [false; 4];
+        let (mut x, mut y, mut stick) = (0f32, 0f32, None);
+        let turn = |to: Option<i8>, stick: &mut Option<i8>, send: &dyn Fn(Pad, bool)| if to != *stick { if let Some(d) = *stick { send(Pad::Dir(d), false) } if let Some(d) = to { send(Pad::Dir(d), true) } *stick = to };
+        let roll = |v: f32| { let _ = slint::invoke_from_event_loop(move || rolled(v)); };
         make_rumble(&mut g);
         loop {
             let Some(e) = g.next_event_blocking(Some(std::time::Duration::from_millis(500))) else { continue };
@@ -87,20 +89,27 @@ pub fn listen() {
                 ButtonPressed(b, _) => if let Some(b) = which(b) { send(b, true) },
                 ButtonReleased(b, _) => if let Some(b) = which(b) { send(b, false) },
                 AxisChanged(a @ (Axis::LeftStickX | Axis::LeftStickY), v, _) => {
-                    let (minus, plus) = if a == Axis::LeftStickX { (0, 1) } else { (3, 2) };
-                    for (d, v) in [(minus, -v), (plus, v)] {
-                        // lets go a little later than it takes hold, so it never flickers at the edge
-                        let on = v > if stick[d] { 0.45 } else { 0.6 };
-                        if on != stick[d] { stick[d] = on; send(Pad::Dir(d as i8), on) }
-                    }
+                    if a == Axis::LeftStickX { x = v } else { y = v }
+                    turn(stick_dir(x, y, stick), &mut stick, &send)
                 }
+                // outside the middle only, and slow near it
+                AxisChanged(Axis::RightStickY, v, _) => roll(if v.abs() < 0.2 { 0. } else { v * v.abs() }),
                 Connected => make_rumble(&mut g),
-                Disconnected => for d in 0..4 { stick[d] = false; send(Pad::Dir(d as i8), false) },
+                Disconnected => { (x, y) = (0., 0.); turn(None, &mut stick, &send); roll(0.) }
                 _ => {}
             }
         }
     });
 }
+/// The one direction the left stick points. Never two at once: a push that is a little slanted must not go sideways and down.
+pub fn stick_dir(x: f32, y: f32, now: Option<i8>) -> Option<i8> {
+    // it lets go later than it takes hold, so it never flickers at the edge
+    if x.abs().max(y.abs()) < if now.is_some() { 0.45 } else { 0.6 } { return None }
+    // and a held direction turns only when the stick is clearly more the other way
+    let flat = match now { Some(0 | 1) => x.abs() * 1.3 >= y.abs(), Some(_) => x.abs() > y.abs() * 1.3, None => x.abs() >= y.abs() };
+    Some(if flat { if x < 0. { 0 } else { 1 } } else if y > 0. { 2 } else { 3 })
+}
+pub fn rolled(v: f32) { app(|a| if a.awake { a.roll = v; a.inst.window().request_redraw() }); }
 pub fn pressed(b: Pad, down: bool, sony: bool) {
     if app(|a| a.awake) != Some(true) { return }
     // the first touch of a controller can bring full screen
@@ -114,7 +123,7 @@ pub fn pressed(b: Pad, down: bool, sony: bool) {
             if a.sony != sony { a.sony = sony; a.dress_pads() }
             if !a.caught(Some(name), true, false) {
                 match name {
-                    "x" if a.keys_on => a.type_key("back"), "y" if a.keys_on => a.type_key(" "), "view" if a.keys_on => a.type_key("done"),
+                    "x" if a.keys_on => a.type_key("back"), "y" if a.keys_on => a.type_key(" "), "view" | "menu" if a.keys_on => a.type_key("done"),
                     _ => if let Some(id) = a.action_of(name, true) && (!a.keys_on || ["enter", "back"].contains(&id)) { a.act(id) }
                 }
             }
@@ -214,6 +223,25 @@ impl App {
         let here: Vec<&Spot> = spots.iter().filter(|s| s.layer == self.layer()).collect();
         let next = here.iter().position(|s| s.id == self.focus).map_or(0, |i| i + 1);
         match here.get(next) { Some(s) => self.focus_on(s), None if self.layer() == 0 => self.focus(""), None => if let Some(s) = here.first() { self.focus_on(s) } }
+    }
+
+    /// LB and RB: the game before or after an open one, five games on in the list, or the next part of a pop-up.
+    pub fn jump(&mut self, by: isize) {
+        if self.keys_on { return }
+        self.by_keys(true);
+        if self.popup_on {
+            let settings = self.popup == "settings";
+            let (at, n) = match self.popup { "settings" => (self.part, settings::PARTS.len()), "edit" => (self.edit.tab, edit::GAME + 1), _ => return };
+            let to = (at as isize + by).rem_euclid(n as isize) as usize;
+            if settings { self.settings_to(to) } else { self.edit_tab(to) }
+            return self.focus(&format!("{}-{to}", if settings { "part" } else { "tab" }))
+        }
+        // a grid in a window has rows: two of them
+        let far = if self.open { 1 } else if self.list() == List::Grid && !self.full { 2 * self.prop("columns").max(1.) as isize } else { 5 };
+        let Some(i) = (1..=far).rev().find_map(|n| self.neighbor(n * by)) else { return };
+        if self.open { (self.page, self.page_moves) = (Camera::default(), false); self.set("page-scroll", num(0.)) } else { self.focus("") }
+        (self.following, self.wheel) = (Follow::Middle, false);
+        self.select(i);
     }
 
     /// Enter or A.
@@ -350,6 +378,15 @@ pub fn key(t: &str, repeat: bool) -> bool {
 mod tests {
     use super::*;
     fn s(id: &str, at: [f32; 4]) -> Spot { Spot { id: id.into(), layer: 0, at } }
+    #[test]
+    fn the_stick_points_one_way() {
+        assert_eq!(stick_dir(0.3, 0.3, None), None);
+        // slanted: the stronger side only
+        assert_eq!((stick_dir(0.9, -0.65, None), stick_dir(0.65, -0.9, None)), (Some(1), Some(3)));
+        // held to the right, a little more down than right changes nothing; clearly down does
+        assert_eq!((stick_dir(0.7, -0.75, Some(1)), stick_dir(0.4, -0.9, Some(1))), (Some(1), Some(3)));
+        assert_eq!((stick_dir(0.5, 0., Some(1)), stick_dir(0.4, 0., Some(1))), (Some(1), None));
+    }
     #[test]
     fn things_in_line_come_first() {
         // names of different length below each other: the next one, not the one whose middle is closer

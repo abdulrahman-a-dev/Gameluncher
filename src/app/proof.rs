@@ -130,7 +130,7 @@ pub fn sample(n: usize) -> Library {
 }
 
 /// `gameluncher --sample --drive`: a window outside the screen that does what it reads, for checking looks without disturbing anyone.
-/// One order per line: wait MS, key NAME, down NAME, up NAME, pad a, mouse X Y, click X Y, wheel X Y D, look THEME full|normal, edge N, size W H, shot FILE, film NAME MS MS ..., quit
+/// One order per line: wait MS, key NAME, down NAME, up NAME, pad a, mouse X Y, click X Y, wheel X Y D, look THEME full|normal, edge N, cloud N, size W H, shot FILE, film NAME MS MS ..., quit
 pub fn drive() {
     use slint::{LogicalPosition, platform::{Key, PointerEventButton, WindowEvent as E}};
     std::thread::spawn(|| for line in std::io::stdin().lines().map_while(Result::ok) {
@@ -173,6 +173,7 @@ pub fn drive() {
                 "theme" => { app(|a| a.add_theme(w[1..].join(" ").into())); }
                 "close" => win.window().dispatch_event(E::CloseRequested),
                 "state" => { app(|a| println!("theme {} full {} open {} peek {} game {} focus {:?} layer {} count {} camera {:.0} page {:.0}", a.theme, a.full, a.open, a.peek, a.lib.games[a.sel].name, a.focus, a.layer(), a.count, a.camera.pos, a.page.pos)); }
+                "cloud" => { app(|a| a.cloud_is(n(1) as i32)); }
                 "quit" => std::process::exit(0),
                 x => println!("what is {x}?"),
             }

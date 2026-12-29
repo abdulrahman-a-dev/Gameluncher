@@ -26,22 +26,23 @@ fn percent(v: f64) -> String { format!("{:.0}%", v * 100.) }
 /// One step further, on a round number, inside its limits.
 fn go(v: f64, by: f64, min: f64, max: f64) -> f64 { (((v + by) / by.abs()).round() * by.abs()).clamp(min, max) }
 /// The next size up, with one word for it.
-fn mb(n: u64) -> String { if n >= 1 << 30 { format!("{:.1} GB", n as f64 / (1u64 << 30) as f64) } else { format!("{} MB", (n + (1 << 19)) >> 20) } }
+pub(super) fn mb(n: u64) -> String { if n >= 1 << 30 { format!("{:.1} GB", n as f64 / (1u64 << 30) as f64) } else { format!("{} MB", (n + (1 << 19)) >> 20) } }
 
 const HUES: [(&str, i32); 9] = [("From each cover", -1), ("Blue", 210), ("Teal", 175), ("Green", 130), ("Yellow", 48), ("Orange", 25), ("Red", 0), ("Pink", 330), ("Purple", 270)];
 /// The sections: name, lines, and what "Reset to default" puts back.
 type Part = (&'static str, fn(&App) -> Vec<Line>, Option<fn(&mut Settings, Settings)>);
-const PARTS: &[Part] = &[
+pub(super) const PARTS: &[Part] = &[
     ("Look", App::look_lines, Some(|s, d| {
         (s.theme_normal, s.theme_full, s.edge, s.accent, s.cover, s.row) = (d.theme_normal, d.theme_full, d.edge, d.accent, d.cover, d.row);
         (s.names, s.hours, s.blur, s.dark, s.size) = (d.names, d.hours, d.blur, d.dark, d.size)
     })),
     ("Motion", App::motion_lines, Some(|s, d| (s.speed, s.calm, s.shine, s.orbit, s.camera) = (d.speed, d.calm, d.shine, d.orbit, d.camera))),
     ("Sound", App::sound_lines, Some(|s, d| (s.trailer_volume, s.muted, s.music, s.music_volume, s.clicks) = (d.trailer_volume, d.muted, d.music, d.music_volume, d.clicks))),
-    ("Trailers and music", App::trailer_lines, Some(|s, d| (s.trailers, s.trailer_delay, s.keep_trailers) = (d.trailers, d.trailer_delay, d.keep_trailers))),
+    ("Trailers and music", App::trailer_lines, Some(|s, d| (s.trailers, s.trailer_delay, s.keep_trailers, s.hover_music, s.hover_trailer) = (d.trailers, d.trailer_delay, d.keep_trailers, d.hover_music, d.hover_trailer))),
     ("Library", App::library_lines, Some(|s, d| (s.look_at_start, s.sort) = (d.look_at_start, d.sort))),
     ("Pictures", App::picture_lines, Some(|s, d| s.grid_first = d.grid_first)),
     ("Backup", App::backup_lines, None),
+    ("Storage", App::storage_lines, None),
     ("Controls", App::control_lines, Some(|s, d| (s.icons, s.repeat_after, s.repeat_every, s.rumble, s.keys, s.pads) = (d.icons, d.repeat_after, d.repeat_every, d.rumble, d.keys, d.pads))),
     ("App", App::app_lines, Some(|s, d| (s.starts, s.pad_full, s.tray, s.while_playing, s.updates) = (d.starts, d.pad_full, d.tray, d.while_playing, d.updates))),
     ("Themes", App::theme_lines, None),
@@ -90,6 +91,8 @@ impl App {
         let (note, word) = match &self.tunes.all { Some((n, of, _)) => (format!("{n} of {of} games done"), "Stop"), None => ("Saved on your PC. A trailer takes about 100 MB".into(), "Download all") };
         vec![
             switch("Trailers", "Play behind an open game", self.s.trailers, |a, on| a.s.trailers = on),
+            switch("Full screen: music while choosing", "The music of the game you rest on, without opening it", self.s.hover_music, |a, on| a.s.hover_music = on),
+            switch("Full screen: trailer while choosing", "Its trailer plays behind the list, without opening it", self.s.hover_trailer, |a, on| a.s.hover_trailer = on),
             step("Wait before a trailer starts", "", format!("{} s", self.s.trailer_delay), |a, by| a.s.trailer_delay = go(a.s.trailer_delay, by * 0.5, 0.5, 5.)),
             choice("Trailers come from", "Kept ones play without internet", ["The internet", "This PC, once seen"], self.s.keep_trailers as i32, |a, k| a.s.keep_trailers = k == 1),
             button("Trailers and music for every game", &note, word, App::download_all),
@@ -209,7 +212,7 @@ impl App {
     }
 
     /// The lines on the screen now: a section of Settings, or the Game tab of Edit.
-    fn lines(&self) -> Vec<Line> { if self.popup == "edit" { self.game_lines() } else { PARTS[self.part].1(self) } }
+    fn lines(&self) -> Vec<Line> { match self.popup { "edit" => self.game_lines(), "ask" => self.ask_lines(), _ => PARTS[self.part].1(self) } }
     /// Rows change in place, so the focus and a half written text stay where they are.
     pub fn dress_settings(&self) {
         let v: Vec<Value> = self.lines().into_iter().enumerate().map(|(n, l)| {
@@ -236,6 +239,7 @@ impl App {
     pub fn settings_to(&mut self, n: usize) {
         self.part = n.min(PARTS.len() - 1);
         if PARTS[self.part].0 == "Pictures" { self.count_used() }
+        if PARTS[self.part].0 == "Storage" { self.count_sizes() }
         self.fresh_lines();
     }
     pub fn settings_named(&mut self, part: &str) { self.settings_to(PARTS.iter().position(|p| p.0 == part).unwrap_or(0)) }
@@ -279,6 +283,7 @@ impl App {
         if self.full && new.theme_full != old.theme_full || !self.full && new.theme_normal != old.theme_normal { self.mode(self.full) }
         if (new.muted, new.trailer_volume) != (old.muted, old.trailer_volume) { self.muted = new.muted; self.sound() }
         if new.trailers != old.trailers { self.page_game() }
+        if (new.hover_music, new.hover_trailer) != (old.hover_music, old.hover_trailer) { self.rest() }
         if new.tray != old.tray && !self.driven { shell::tray(new.tray) }
         self.tune();
         self.follow(false);

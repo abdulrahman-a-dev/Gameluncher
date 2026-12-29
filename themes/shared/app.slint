@@ -56,6 +56,7 @@ export struct Bar12 { part: float, text: string }
 
 export global App {
     in property <[Job]> jobs;            // `Popups` shows them
+    in property <int> cloud;             // the backup on its way to Google Drive: 0 nothing, 1 going, 2 there, 3 failed
     in property <[Game]> games;          // fixed order; `slot` is the place on screen
     in property <int> count;
     in property <int> selected;
@@ -187,7 +188,7 @@ export global App {
     in property <int> ask;               // changes when the launcher wants to know where every spot is
     in property <int> push;              // changes when the one with the focus is pressed
     in property <int> buttons;           // drawn in hints: 0 Xbox, 1 PlayStation
-    in property <[string]> pads: ["a", "b", "x", "view", "y", "menu"]; // the buttons for open, back, favorite, search, full screen, settings
+    in property <[string]> pads: ["a", "b", "x", "y", "view", "menu", "lb", "rb"]; // the buttons for open, back, favorite, search, full screen, settings, jump back, jump ahead
     callback spot(string, int, length, length, length, length);
     callback new-id() -> string;
     in-out property <bool> typing;       // a text field has the keyboard

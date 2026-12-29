@@ -191,7 +191,7 @@ fn one_exe(exe: &Path) -> Found {
 }
 
 /// Where a Windows shortcut leads, and what it passes along.
-fn shortcut(p: &Path) -> Option<(PathBuf, String)> {
+pub fn shortcut(p: &Path) -> Option<(PathBuf, String)> {
     use windows::{Win32::{System::Com::*, UI::Shell::{IShellLinkW, ShellLink}}, core::{HSTRING, Interface}};
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);

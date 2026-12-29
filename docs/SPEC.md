@@ -229,7 +229,7 @@ Closing plays the same thing backwards in 560 ms, ending on the same slice.
   - Dropping an exe, shortcut, Steam shortcut or game folder adds it at once and selects it; an unsure one opens the pop-up; a folder with several games in it becomes a game folder. A short message says what happened.
 - **Edit** (owner; it replaces "Change art") is one pop-up titled "Edit <game>" with tabs **Background, Cover, Logo, Music**. Art tabs show the **real pixel size** under each picture; the chosen one has an accent outline.
   - Added while building (proposed): "Choose your own" or a dropped picture; and at the bottom of the pop-up "Which game is this on Steam?", for games without a sure match or with a wrong one.
-- **Music tab:** a search box already filled with "<name> soundtrack" that searches on opening; typing anything else works too. Results show picture, title, channel, length and views, everything YouTube returns. **Listen** plays one inside the pop-up (the trailer pauses; closing stops it). **Download** saves that one as the game's music, and the pop-up shows which is chosen.
+- **Music tab:** a search box already filled with "<name> main theme" (owner, 2026-12-29; it was "soundtrack") that searches on opening; typing anything else works too. Results show picture, title, channel, length and views, everything YouTube returns. **Listen** plays one inside the pop-up (the trailer pauses; closing stops it). **Download** saves that one as the game's music, and the pop-up shows which is chosen.
 - In the mockup the search is real and the download is faked. The app uses yt-dlp for search and download, and plays the audio itself.
 - **Launch:**
 ![Launch](shots/14-launch.jpg)
@@ -244,17 +244,18 @@ One pop-up like today's, with sections down the left side. Every change shows at
 | Look | theme for normal mode (Glow); theme for full screen (Slices); full screen border: **Light**, Spill, Combined (owner); accent color from each cover (on) or one fixed color; cover size in the grid (172 px) and row (210 px); names under covers (on); hours under covers (on); background blur strength (50 px) and darkness (72%); interface size 80 to 150% (100) |
 | Motion | animation speed 50 to 150% (100); reduce motion (follow Windows); cover shine sweep (on); circling highlight (on); camera softness (mockup value) |
 | Sound | trailer volume and mute (muted); game music (on) and volume (30%); interface sounds for moving and opening (off) |
-| Trailers and music | trailers on; delay before a trailer starts (1 s); keep on disk or stream; download all; per-game on/off lives on the game |
+| Trailers and music | trailers on; delay before a trailer starts (1 s); keep on disk or stream; download all; per-game on/off lives on the game; full screen: music (on) and trailer (off) of the game that is only rested on |
 | Library | game folders (add, remove, rescan); ignored folders and exes; check for new games at start (on); hidden games; default sort; custom collections shown as filters; Playnite playtime copy |
 | Art | SteamGridDB key; preferred source per picture kind; refetch missing art; refetch all; storage used and clear cache |
 | Controls | change keys and controller buttons; button icons: automatic, Xbox, PlayStation; repeat delay (380 ms) and speed (90 ms); vibration (off) |
 | Backup | see section 10, Backups |
+| Storage | see section 10, Storage |
 | App | start with Windows (off); start in full screen (off); open in full screen when a controller is pressed (off); tray icon (off); what happens while a game runs (close, owner) ; data folder; back up and restore the library; check for updates; about, "Made with Slint", licenses |
 | Themes | list of installed themes with preview; add from a zip or folder; open themes folder; reload; "How to make one" opens a folder holding one file to give an AI (guide and the launcher's theme files) and a starter theme |
 
 Added while building (proposed): Settings also has "Speed of movements" 50 to 150%, "Scrolling" Soft, Normal or Quick, the light that crosses the cover (**off**: in the mockup the cover hides it, so off is what the mockup shows), and which source comes first for covers, backgrounds and logos once a SteamGridDB key is there. "Back up" makes one zip without trailers and prepared copies; "Restore" puts what it replaces into the folder `replaced`. Answers that delete something are asked twice ("Really?").
 
-**Edit a game** also gets (proposed), as a further tab "Game": name, exe to start, launch arguments, run as administrator, working folder, hours played correction, collections, trailer and music on/off, open folder, remove from library (never deletes game files).
+**Edit a game** also gets (proposed), as a further tab "Game": name, exe to start, launch arguments, run as administrator, working folder, hours played correction, collections, trailer and music on/off, open folder, remove from library (never deletes game files), delete the game (asks first, section 10).
 
 ## 9c. Being an app (proposed unless marked)
 - Built: the exe is its own installer. `release.ps1` makes `dist\Gameluncher-Setup.exe` with all files inside; started under that name, or without its files beside it, it installs into `%LOCALAPPDATA%\Programs\Gameluncher`. `--uninstall` asks, asks again about the library (No is the default) and touches nothing it did not make. Not signed, so Windows warns the first time.
@@ -272,12 +273,18 @@ Added while building (proposed): Settings also has "Speed of movements" 50 to 15
 ### Controls
 | | Controller | Keyboard |
 |---|---|---|
-| Move | D-pad or left stick; repeats every 110 ms after 380 ms | arrows |
+| Move | D-pad or left stick, one direction at a time; repeats every 110 ms after 380 ms | arrows |
 | Open / press | A | Enter |
 | Back | B | Esc |
 | Favorite | X | |
-| Full screen on/off | Y | F11 |
+| Search | Y | type |
+| Full screen on/off | View | F11 |
 | Settings | Menu | |
+| Jump 5 games; open game: the one before or after; pop-up: next section or tab | LB, RB | Page up, Page down |
+| Scroll an open game's description | right stick | wheel |
+| On-screen keyboard: delete, space, done | X, Y, View or Menu | |
+
+Changed by the owner, 2026-12-29 ("rework the buttons for a typical user"): Y was full screen and View was search.
 
 - Moving goes to the nearest item in that direction. Items in line with the current one come first, by distance. Without that rule, down in Names skipped games.
 - In an open game, down past the last button scrolls the description, and up scrolls back.
@@ -396,9 +403,16 @@ Owner, 2026-12-29: saves and library, on this PC and in the player's own Google 
 - **Ludusavi** finds the saves (26 of the owner's 38 games, 477 MB, 17 s); the last 5 of each game stay. **rclone** copies to Google Drive.
 - After every game and when the launcher closes, once turned on (off). The library as one zip a day, the last ten stay.
 - Edit > Game puts one backup back. What it replaces is first kept in `before-restore`; if that fails nothing is replaced.
-- Google asks on its own page. The launcher only sees files it made itself. The answer is kept by Windows, never in our files. rclone's shared Google ID gets slow from April 2027 on, by its own notes; then the player can enter their own.
+- Google asks on its own page. The launcher only sees files it made itself. The answer is kept by Windows, never in our files. rclone's shared Google ID gets slow from April 2027 on, by its own notes; then the player can enter their own, in two boxes (client ID, secret), with a button that opens a step by step page (`docs/google-id.html`).
 - Removing the launcher together with the library forgets the Google sign-in, but leaves the folder `backups`.
-- **Nothing in Google Drive is ever deleted by the launcher**: an empty new PC must not empty the only copy.
+- While a backup goes to Google Drive a small cloud shows at the top right; it turns into a tick when it is there, or says that it did not get there.
+- **The launcher deletes nothing in Google Drive by itself**: an empty new PC must not empty the only copy. The one exception is "Delete with all saves" below, asked twice.
+
+### Storage
+Owner, 2026-12-29. Settings > Storage shows what each game, trailer and music file takes, and the room on each drive with a game folder. (`src/manage.rs`, `src/app/storage.rs`)
+- **Delete a game:** only its own folder directly inside one of the player's game folders, never another game's files. Asks first: keep the saves (backed up first) or delete them too, with their backups here and in Google Drive. Steam games are handed to Steam.
+- **Move a game** to another game folder. Across drives it is copied, compared, and only then removed.
+- Trailers and music can be deleted per game or all at once, and are not fetched again by themselves.
 
 ### Tools of others
 yt-dlp, Ludusavi, rclone and Real-ESRGAN are downloaded from their own pages, after a click that says so. The last three always in one tested version, checked by SHA-256. (`src/tools.rs`)

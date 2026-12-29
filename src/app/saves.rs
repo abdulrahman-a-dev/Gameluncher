@@ -1,5 +1,5 @@
 //! Backups of saves and the library, as the player sees them: a section of Settings, and a line for each game.
-use super::{edit::later, settings::{Line, button, choice, switch, text}, *};
+use super::{edit::later, launch::after, settings::{Line, button, choice, switch, text}, *};
 use crate::{backup, play, progress::Job, tools::{self, LUDUSAVI, RCLONE}};
 use std::sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}};
 
@@ -38,15 +38,38 @@ impl App {
             v.push(choice("Google Drive", "Every backup is copied there too, into the folder Gameluncher. Nothing there is ever deleted by the launcher.", ["Get backups from there", "Sign out"], -1, |a, k| if k == 0 { a.fetch_backups() } else { match backup::sign_out() { Ok(()) => a.say("Signed out. Your files stay in Google Drive"), Err(e) => a.say(&e) } }));
         } else {
             let more = if RCLONE.here() { String::new() } else { format!(" Uses rclone, a free program from github.com/rclone ({} MB).", RCLONE.mb) };
-            v.push(button("Google Drive", &format!("Sign in on Google's own page, in your browser. The launcher can only see files it put there itself.{more}"), "Sign in", |a| a.with_tool(&RCLONE, |a| a.sign_in())));
+            v.push(button("Google Drive", &format!("Sign in on Google's own page, in your browser. The launcher can only see files it put there itself.{more}"), "Sign in", |a| {
+                let (id, secret) = backup::typed();
+                if id.is_empty() != secret.is_empty() { return a.say(if id.is_empty() { "Add the client ID too, or remove your own Google ID" } else { "Add the client secret too, or remove your own Google ID" }) }
+                a.with_tool(&RCLONE, |a| a.sign_in())
+            }));
         }
-        if data::secret(backup::OWN).is_some() { v.push(button("Your own Google ID", "Used for signing in", "Remove", |a| { let _ = data::set_secret(backup::OWN, ""); let _ = backup::sign_out(); a.say("Removed. Sign in again") })) }
-        else { v.push(text("Your own Google ID", "Not needed. Only if Google Drive becomes slow, which rclone expects from April 2027: client ID and secret with a space between them.", "", |a, t| {
-            if t.trim().is_empty() { return }
-            if t.trim().split_whitespace().count() != 2 { return a.say("Client ID, a space, then the secret") }
-            match data::set_secret(backup::OWN, t.trim()) { Ok(()) => { let _ = backup::sign_out(); a.say("Kept by Windows. Now sign in again") } Err(e) => a.say(&e) }
-        })) }
+        let (id, secret) = backup::typed();
+        v.push(text("Google client ID", "Only if Google says its sign-in limit is reached: use your own. Paste, then press Enter.", &id, |a, t| a.own_google(Some(t), None)));
+        v.push(text("Google client secret", if secret.is_empty() { "Paste, then press Enter." } else { "Saved by Windows, and not shown. Paste a new one to replace it." }, "", |a, t| if !t.trim().is_empty() { a.own_google(None, Some(t)) }));
+        let none = id.is_empty() && secret.is_empty();
+        v.push(choice("How to get these two", "Free, about 10 minutes, step by step with pictures. Opens in your browser.", if none { vec!["Show me how"] } else { vec!["Show me how", "Remove mine"] }, -1, |a, k| {
+            if k == 0 { return shell::open(&root().join("docs/google-id.html")) }
+            match backup::keep_own("", "") { Ok(()) => { let _ = backup::sign_out(); a.say("Removed. Sign in again") } Err(e) => a.say(&e) }
+        }));
         v
+    }
+    fn own_google(&mut self, id: Option<String>, secret: Option<String>) {
+        let had = backup::typed();
+        let new = (id.map_or(had.0.clone(), |t| t.trim().into()), secret.map_or(had.1.clone(), |t| t.trim().into()));
+        if new == had { return }
+        if new.0.contains(char::is_whitespace) || new.1.contains(char::is_whitespace) { return self.say("One value in each box, without spaces") }
+        match backup::keep_own(&new.0, &new.1) {
+            Ok(()) => { let _ = backup::sign_out(); self.say(if new.0.is_empty() || new.1.is_empty() { "Kept. Now add the other one" } else { "Both are kept by Windows. Now sign in" }) }
+            Err(e) => self.say(&e),
+        }
+    }
+    /// The small cloud at the top right: 1 going up, 2 it is in Google Drive, 3 it did not get there.
+    pub fn cloud_is(&mut self, state: i32) {
+        self.cloud = state;
+        self.cloud_round += 1;
+        self.set("cloud", num(state as f32));
+        if state > 1 { let round = self.cloud_round; after(if state == 2 { 6000 } else { 12000 }, move |a| if a.cloud_round == round { a.cloud_is(0) }) }
     }
     /// Downloads a tool if it is not here yet, after the click that asked for it, and goes on.
     pub fn with_tool(&mut self, t: &'static tools::Tool, then: fn(&mut App)) {
@@ -60,10 +83,13 @@ impl App {
         if !self.keep || !LUDUSAVI.here() || self.saves.busy { return }
         self.save();
         self.saves.busy = true;
+        let goes_up = backup::signed_in();
+        if goes_up { self.cloud_is(1) }
         std::thread::spawn(move || {
             let r = backup::run(only, &Job::new("Backup"));
             later(move |a| {
                 a.saves.busy = false;
+                if goes_up { a.cloud_is(if r.as_ref().is_ok_and(|l| l.cloud) { 2 } else { 3 }) }
                 match r { Ok(l) => if loud { a.say(if l.cloud { "Backed up, also in Google Drive" } else { "Backed up" }) }, Err(e) => { data::log(&format!("backup: {e}")); a.say(&format!("The backup did not work: {e}")) } }
                 a.saves.of = 0;
                 a.look_for_saves();

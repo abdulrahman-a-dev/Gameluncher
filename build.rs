@@ -5,7 +5,7 @@ fn main() {
     let (out, top) = (var("OUT_DIR").unwrap(), var("CARGO_MANIFEST_DIR").unwrap().replace('\\', "/"));
     println!("cargo:rerun-if-env-changed=GAMELUNCHER_PACK");
     let mut files = vec![];
-    if var("GAMELUNCHER_PACK").is_ok() { for f in ["themes", "docs/theme-guide.txt", "docs/licenses.txt"] { println!("cargo:rerun-if-changed={f}"); add(Path::new(f), &mut files) } }
+    if var("GAMELUNCHER_PACK").is_ok() { for f in ["themes", "docs/theme-guide.txt", "docs/licenses.txt", "docs/google-id.html", "docs/google-id-start.png"] { println!("cargo:rerun-if-changed={f}"); add(Path::new(f), &mut files) } }
     let list: String = files.iter().map(|f| format!("({f:?}, include_bytes!(\"{top}/{f}\")),\n")).collect();
     fs::write(format!("{out}/files.rs"), format!("/// Everything the launcher needs beside itself. Empty while building it.\npub const FILES: &[(&str, &[u8])] = &[{list}];")).unwrap();
 

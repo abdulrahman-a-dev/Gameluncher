@@ -127,6 +127,12 @@ export component Theme inherits Window {
     }
 
     Backdrop {}
+    // full screen: the trailer of the game that is rested on
+    if App.full: Image {
+        width: 100%; height: 100%; source: App.video; image-fit: ImageFit.cover;
+        opacity: App.video-on && !App.open ? 1 : 0; visible: self.opacity > 0;
+        animate opacity { duration: Move.f(600ms); easing: Move.css; }
+    }
     Rectangle { background: App.full ? @linear-gradient(180deg, #0d0f1200 20%, #0d0f12e6 72%) : #0d0f12.with-alpha(App.dark); }
     TouchArea { scroll-event(e) => { App.wheel(e.delta-y); return EventResult.accept; } }
 

@@ -82,6 +82,8 @@ fn path_of(id: u32) -> Option<PathBuf> {
         Some(PathBuf::from(String::from_utf16_lossy(&b[..n as usize])))
     }
 }
+/// Is a program from this folder running?
+pub fn busy(dir: &Path) -> bool { !running(&|p| inside(p, dir)).is_empty() }
 /// Sleeps until one of them ends, at most a minute.
 fn wait(ids: &[u32]) {
     unsafe {
