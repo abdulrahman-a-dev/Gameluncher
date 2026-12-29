@@ -29,7 +29,7 @@ export struct Game {
 export struct Block { kind: string, text: string, picture: image, wide: length, high: length, gap: length }
 
 // one line in Settings
-// kind: "choice" buttons, "step" less and more around `text`, "text" a field. wide: the buttons go below the words
+// kind: "choice" buttons, "drop" a list that opens, "step" less and more around `text`, "text" a field. wide: the buttons go below the words
 export struct Setting { kind: string, label: string, note: string, options: [string], value: int, text: string, wide: bool, pictured: bool, picture: image }
 
 // one song in the Music tab
@@ -170,6 +170,10 @@ export global App {
     in property <string> song-now;       // the title of the chosen one, or ""
     in property <string> song-note;
     in property <string> song-button;    // what can be done about the note, or ""
+    in property <string> song-clock;     // where the tried song is: "1:23 / 3:45", "" while there is none
+    in property <float> song-part;       // the same as 0 to 1
+    in property <bool> song-paused;
+    callback seek-song(float);
     callback find-songs(string);
     callback listen(int);
     callback choose-song(int);

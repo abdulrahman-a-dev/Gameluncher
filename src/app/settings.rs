@@ -4,10 +4,11 @@ use crate::{art, shell, update};
 
 pub enum Got { Pick(usize), Text(String) }
 enum Kind { /** the answers, and which one it is now */ Choice(Vec<String>, i32), /** less, the value, more */ Step(String), Text(String), /** known while it is typed, for a button beside it; true: shown as dots */ Paste(String, bool) }
-pub struct Line { label: String, note: String, kind: Kind, /** answers below the words */ wide: bool, /** this answer is asked twice */ risky: Option<usize>, picture: Option<Image>, act: Box<dyn Fn(&mut App, Got)> }
+pub struct Line { label: String, note: String, kind: Kind, /** answers below the words */ wide: bool, /** this answer is asked twice */ risky: Option<usize>, /** the answers are a list that opens */ drop: bool, picture: Option<Image>, act: Box<dyn Fn(&mut App, Got)> }
 impl Line {
-    fn new(label: &str, note: &str, kind: Kind, act: impl Fn(&mut App, Got) + 'static) -> Self { Self { label: label.into(), note: note.into(), kind, wide: false, risky: None, picture: None, act: Box::new(act) } }
+    fn new(label: &str, note: &str, kind: Kind, act: impl Fn(&mut App, Got) + 'static) -> Self { Self { label: label.into(), note: note.into(), kind, wide: false, risky: None, drop: false, picture: None, act: Box::new(act) } }
     pub fn wide(mut self) -> Self { self.wide = true; self }
+    pub fn drop(mut self) -> Self { self.drop = true; self }
     /// Every answer is asked twice.
     pub fn always_risky(self) -> Self { self.risky(usize::MAX) }
     pub fn risky(mut self, k: usize) -> Self { self.risky = Some(k); self }
@@ -58,8 +59,7 @@ impl App {
         let theme = |label, full: bool, now: &str| {
             let t = self.themes_for(full);
             let at = t.iter().position(|x| x.0 == now).map_or(-1, |n| n as i32);
-            let l = choice(label, "", t.iter().map(|x| x.1.clone()).collect::<Vec<_>>(), at, move |a, k| *(if full { &mut a.s.theme_full } else { &mut a.s.theme_normal }) = t[k].0.clone());
-            if at > 2 || self.themes.len() > 4 { l.wide() } else { l }
+            choice(label, "", t.iter().map(|x| x.1.clone()).collect::<Vec<_>>(), at, move |a, k| *(if full { &mut a.s.theme_full } else { &mut a.s.theme_normal }) = t[k].0.clone()).drop()
         };
         vec![
             theme("Theme in normal mode", false, &self.s.theme_normal), theme("Theme in full screen", true, &self.s.theme_full),
@@ -157,6 +157,7 @@ impl App {
     /// Copies made from the originals, and descriptions: all come back by themselves.
     fn clear_made(&mut self) {
         if self.keep { for i in 0..self.lib.games.len() { let _ = std::fs::remove_dir_all(self.files(i).dir().join("made")); } }
+        if self.keep { let _ = std::fs::remove_dir_all(crate::music::tried()); }
         self.count_used();
     }
     fn control_lines(&self) -> Vec<Line> {
@@ -221,7 +222,7 @@ impl App {
     /// Rows change in place, so the focus and a half written text stay where they are.
     pub fn dress_settings(&self) {
         let v: Vec<Value> = self.lines().into_iter().enumerate().map(|(n, l)| {
-            let (kind, mut options, now, text) = match l.kind { Kind::Choice(o, n) => ("choice", o, n, String::new()), Kind::Step(t) => ("step", vec![], 0, t), Kind::Text(t) => ("text", vec![], 0, t), Kind::Paste(t, dots) => (if dots { "secret" } else { "paste" }, vec![], 0, t) };
+            let (kind, mut options, now, text) = match l.kind { Kind::Choice(o, n) => (if l.drop { "drop" } else { "choice" }, o, n, String::new()), Kind::Step(t) => ("step", vec![], 0, t), Kind::Text(t) => ("text", vec![], 0, t), Kind::Paste(t, dots) => (if dots { "secret" } else { "paste" }, vec![], 0, t) };
             if let Some((line, k)) = self.sure && line == n && let Some(o) = options.get_mut(k) { *o = "Really?".into() }
             Value::Struct(Struct::from_iter([
                 ("kind".into(), Value::String(kind.into())), ("label".into(), Value::String(l.label.into())), ("note".into(), Value::String(l.note.into())), ("options".into(), add::texts(options)), ("value".into(), num(now as f32)), ("text".into(), Value::String(text.into())),

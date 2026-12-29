@@ -67,7 +67,7 @@ One theme is chosen for normal mode and one for full screen, both in Settings.
 Shared by all themes:
 - **Selecting** a game (hover, arrows, controller) changes the accent color and the background picture, which cross-fades in 600 ms.
 - **Accent color:** the most colorful pixel of the cover, shrunk to 24x36, gives the hue. On dark: HSL(hue, 72%, 74%) with near-black text. On light (a theme that sets `Look.light`; none of ours since Names is dark): HSL(hue, 62%, 30%) with white text.
-- **An open game shows:** logo, Play, hours played and last played, then Favorite, Trailer, Edit, Hide, About. There is no download-music button on the game page (owner). Below: short description, Made by / Released / Type, then the full Steam description with pictures and videos. Description videos play only while visible.
+- **An open game shows:** logo, Play, hours played and last played, beside them a star for favorite (only the star, owner 2026-12-29) and the backup cloud, then Trailer, Edit, Hide, About. There is no download-music button on the game page (owner). Below: short description, Made by / Released / Type, then the full Steam description with pictures and videos. Description videos play only while visible.
 - **Trailer:** the picture shows first. After **1 second** the trailer fades in over 900 ms, **silent**, looping. Prefer gameplay trailers over ones full of review quotes (proposed).
 - **Sound button** (owner): a **round button with a speaker icon** (48 px, dark, white icon) in the **bottom left corner of the trailer**; the logo sits above it. One press turns the sound on or off, and the choice stays for the next games. Trailers start silent. Hidden when the game has no trailer. In Names it is visible once the names have slid away, and resting on it does not bring them back. On hover or focus the circle **stretches to the right into a volume slider** (48 to 196 px, 300 ms, ease); clicking the icon still mutes. Dragging to zero mutes, and unmuting returns to the last volume. With a controller: right from the button enters the slider, left and right change it by 10.
 - **Music:** plays softly while a game is open.
@@ -241,7 +241,7 @@ One pop-up like today's, with sections down the left side. Every change shows at
 
 | Section | Settings (default) |
 |---|---|
-| Look | theme for normal mode (Glow); theme for full screen (Slices); full screen border: **Light**, Spill, Combined (owner); accent color from each cover (on) or one fixed color; cover size in the grid (172 px) and row (210 px); names under covers (on); hours under covers (on); background blur strength (50 px) and darkness (72%); interface size 80 to 150% (100) |
+| Look | theme for normal mode (Glow) and for full screen (Slices), each a drop-down list (owner); full screen border: **Light**, Spill, Combined (owner); accent color from each cover (on) or one fixed color; cover size in the grid (172 px) and row (210 px); names under covers (on); hours under covers (on); background blur strength (50 px) and darkness (72%); interface size 80 to 150% (100) |
 | Motion | animation speed 50 to 150% (100); reduce motion (follow Windows); cover shine sweep (on); circling highlight (on); camera softness (mockup value) |
 | Sound | trailer volume and mute (muted); game music (on) and volume (30%); interface sounds for moving and opening (off) |
 | Trailers and music | trailers on; delay before a trailer starts (1 s); keep on disk or stream; download all; per-game on/off lives on the game; full screen: music (on) and trailer (off) of the game that is only rested on |
@@ -402,11 +402,13 @@ A card at the top right for each thing that is downloaded or worked on (owner, 2
 Owner, 2026-12-29: saves and library, on this PC and in the player's own Google Drive. (`src/backup.rs`)
 - **Ludusavi** finds the saves (26 of the owner's 38 games, 477 MB, 17 s); the last 5 of each game stay. **rclone** copies to Google Drive.
 - After every game and when the launcher closes, once turned on (off). The library as one zip a day, the last ten stay.
+- **On this PC by default; online is off and turned on per game** (owner, 2026-12-29). Each time such a game closes, its copy in Google Drive is replaced by the newest one (rclone `sync` of that one folder; what it replaces stays 30 days in Drive's trash). Nothing is sent for a game that has no backup on this PC. Games that went online by themselves before count as "Only this PC"; what is in Drive stays until the player deletes it.
+- **"Save current state"** (owner, 2026-12-29): the player names it, any number, in `backups/named`, on this PC only. No automatic backup and no "Delete its backups" touches them.
 - **A small cloud on each game's page, beside the playtime** (owner, 2026-12-29): a tick for "In Google Drive", an X for not, with the reason in two or three words; the X is red when something should be there and is not. A click opens **Edit > Saves**: what is backed up where and when, whether this game goes to the PC and Google Drive, only the PC, or never, going back to an older save, and deleting its backups here or there.
 - What is known about each game is in `backup.json`. Two entries of one game share their saves; the stricter choice counts. "Only this PC" and "Never" leave what is already there.
 - Going back to an older save: what it replaces is first kept in `before-restore`; if that fails nothing is replaced. An "Undo" button then brings it back.
 - Settings > Backup lists every game with the same choice.
-- Google asks on its own page. The launcher only sees files it made itself. The answer is kept by Windows, never in our files. The player uses their own Google ID (owner, 2026-12-29: Google turned them away at rclone's shared one): paste client ID and secret, press **Connect**, no Enter. The launcher asks Google whether the two are right. If so the boxes turn into a line "They work", the browser opens for the account, and the line says "Connected" only after Google Drive itself answered. If not, it says which one is wrong. A button opens a step by step page (`docs/google-id.html`).
+- Google asks on its own page. The launcher only sees files it made itself. The answer is kept by Windows, never in our files. The owner's Google ID and secret are built into the app, so everybody only presses **Sign in** (owner, 2026-12-29). `release.ps1` reads them from where this PC's launcher keeps them; they are never in the repository. A build without them asks each player for their own: paste client ID and secret, press **Connect**, no Enter. The launcher asks Google whether the two are right. If so the boxes turn into a line "They work", the browser opens for the account, and the line says "Connected" only after Google Drive itself answered. If not, it says which one is wrong. A button opens a step by step page (`docs/google-id.html`).
 - Removing the launcher together with the library forgets the Google sign-in, but leaves the folder `backups`.
 - While a backup goes to Google Drive a small cloud shows at the top right; it turns into a tick when it is there, or says that it did not get there.
 - **The launcher deletes nothing in Google Drive by itself**: an empty new PC must not empty the only copy. Only the player does, asked twice: "Delete with all saves" below, and "Delete its backups" in Edit > Saves, which also sets that game to "Only this PC".
@@ -417,10 +419,18 @@ Owner, 2026-12-29. Settings > Storage shows what each game, trailer and music fi
 - **Move a game** to another game folder. Across drives it is copied, compared, and only then removed.
 - Trailers and music can be deleted per game or all at once, and are not fetched again by themselves.
 
+### Decided, not built yet
+Owner, 2026-12-29. Move each point to its own section once it is built.
+- **Stores:** connect Steam, Epic, GOG and others. Games that are owned but not installed never show in the library, only on a page of their own, "Install games", with darkened pictures and a search. Sign-in is on each store's own page in a small window, kept by Windows.
+
 ### Tools of others
 yt-dlp, Ludusavi, rclone and Real-ESRGAN are downloaded from their own pages, after a click that says so. The last three always in one tested version, checked by SHA-256. (`src/tools.rs`)
 
 ### Music
+- While a result is listened to, a bar under it jumps anywhere in the song, with Pause, back and on 10 s (owner, 2026-12-29).
+- All songs are about equally loud (owner): the loudness is measured once per file and louder ones are turned down to -22 dB.
+- **YouTube** shuts the door ("confirm you're not a bot") after about five questions within 20 seconds, for about 40 seconds. So: questions at least 5 s apart; a song is fetched once (`cache/songs`, a week) and listening again or choosing it asks nothing; when told to wait, wait 45 s and try again, twice; offer a newer yt-dlp only when GitHub has one. Never get around the check.
+
 From YouTube (owner), using the separate tool yt-dlp, which the launcher offers to download the first time (never silently). Search with `ytsearchN:`, save audio only, keep one track per game, loop it softly, fade out when a game starts. This breaks YouTube's rules and can stop working, so it stays optional.
 - Music is silent while the trailer's sound is on, and in a minimized window.
 - "Download all" takes the first result only if its title has the game's name in it and it is between 1 minute and 2 hours long; other games get none.

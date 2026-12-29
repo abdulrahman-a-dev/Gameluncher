@@ -10,7 +10,9 @@ pub struct Saves { /** one runs now */ busy: bool, /** Google is asking in the b
     /// How the last backup went, and what is known about each game. The one running now: of one game, or of all.
     last: backup::Last, now: Option<Option<u32>>,
     /// The backups of the game that is edited: None while they are looked for.
-    of: u32, list: Option<Result<Vec<backup::Copy>, String>> }
+    of: u32, list: Option<Result<Vec<backup::Copy>, String>>,
+    /// The name typed for a save to keep.
+    slot: String }
 
 /// Set when the launcher ends for something else than the player closing it: a new version, or a game that starts.
 pub static NO_BACKUP: AtomicBool = AtomicBool::new(false);
@@ -23,7 +25,7 @@ fn moment(t: i64) -> String {
 
 impl App {
     pub fn backup_lines(&self) -> Vec<Line> {
-        let what = "Games write your progress into save files, spread all over your PC. The launcher copies them into one folder, and into your Google Drive if you connect it. Only saves are copied, not the games themselves. Your library, with hours and settings, is copied along.";
+        let what = "Games write your progress into save files, spread all over your PC. The launcher copies them into one folder on this PC. Single games can also go to your Google Drive, once you turn that on for them. Only saves are copied, not the games themselves. Your library, with hours and settings, is copied along.";
         if !LUDUSAVI.here() {
             return vec![info("What a backup is", what), button("Turn on backups", &format!("Needs Ludusavi, a free program that knows where most games keep their saves. It is downloaded from github.com/mtkennerly ({} MB).", LUDUSAVI.mb), if self.saves.busy { "Downloading" } else { "Download and turn on" }, |a| a.with_tool(&LUDUSAVI, |a| { a.s.backup = true; a.save(); a.back_up_saves(None, true) }))];
         }
@@ -48,23 +50,24 @@ impl App {
     fn google_lines(&self, v: &mut Vec<Line>) {
         let s = &self.saves;
         let more = if RCLONE.here() { String::new() } else { format!(" Uses rclone, a free program from github.com/rclone ({} MB).", RCLONE.mb) };
+        let built = backup::built_in().is_some();
         if backup::own().is_none() {
             v.push(paste("Google client ID", "Ends in .apps.googleusercontent.com", &s.typed.0, false, |a, t| a.saves.typed.0 = t));
             v.push(paste("Google client secret", "Starts with GOCSPX-", &s.typed.1, true, |a, t| a.saves.typed.1 = t));
-            let note = if s.checking { "Asking Google about these two" } else if !s.why.is_empty() { &s.why } else { &format!("Paste both, then press Connect. Every backup is then copied to your Google Drive too.{more}") };
+            let note = if s.checking { "Asking Google about these two" } else if !s.why.is_empty() { &s.why } else { &format!("Paste both, then press Connect. Then you can turn on the online copy game by game.{more}") };
             v.push(button("Google Drive", note, if s.checking { "Checking" } else { "Connect" }, |a| a.connect()));
             v.push(button("How to get these two", "Free, about 10 minutes, step by step with pictures. Opens in your browser.", "Show me how", |_| shell::open(&root().join("docs/google-id.html"))));
             return;
         }
-        v.push(choice("Google ID and secret", "\u{2713} They work. Kept by Windows.", ["Show me how", "Use others"], -1, |a, k| {
+        if !built { v.push(choice("Google ID and secret", "\u{2713} They work. Kept by Windows.", ["Show me how", "Use others"], -1, |a, k| {
             if k == 0 { return shell::open(&root().join("docs/google-id.html")) }
             if let Some(s) = a.saves.asking.take() { s.store(true, Relaxed) }
             a.saves.why.clear();
             if let Err(e) = backup::forget_own().and_then(|_| if backup::signed_in() { backup::sign_out() } else { Ok(()) }) { a.say(&e) }
-        }));
+        })); }
         if s.asking.is_some() { v.push(button("Google Drive", "Last step: choose your account in the browser and allow it. If Google shows an error there, press Stop waiting.", "Stop waiting", |a| if let Some(s) = &a.saves.asking { s.store(true, Relaxed) })) }
         else if backup::signed_in() {
-            v.push(choice("Google Drive", "\u{2713} Connected. Every backup is copied there too, into the folder Gameluncher. On a new PC, sign in here and copy them back. Nothing there is deleted unless you ask for it.", ["Copy them to this PC", "Sign out"], -1, |a, k| if k == 0 { a.fetch_backups() } else { match backup::sign_out() { Ok(()) => { a.dress_kept(); a.say("Signed out. Your files stay in Google Drive") } Err(e) => a.say(&e) } }));
+            v.push(choice("Google Drive", "\u{2713} Connected. For each game you turned on, its newest save is in the folder Gameluncher there; each new one replaces the old, which stays in Google Drive's trash for 30 days. Your library goes there too. On a new PC, sign in here and copy them back.", ["Copy them to this PC", "Sign out"], -1, |a, k| if k == 0 { a.fetch_backups() } else { match backup::sign_out() { Ok(()) => { a.dress_kept(); a.say("Signed out. Your files stay in Google Drive") } Err(e) => a.say(&e) } }));
         } else {
             let note = if s.why.is_empty() { format!("Sign in on Google's own page, in your browser. The launcher can only see files it put there itself.{more}") } else { s.why.clone() };
             v.push(button("Google Drive", &note, "Sign in", |a| a.with_tool(&RCLONE, |a| a.sign_in())));
@@ -109,7 +112,7 @@ impl App {
         self.save();
         self.saves.busy = true;
         self.saves.now = Some(only);
-        let goes_up = backup::signed_in() && only.is_none_or(|id| self.at(id).is_some_and(|i| self.lib.games[i].backup == Backup::Drive));
+        let goes_up = backup::signed_in() && only.is_none_or(|id| self.at(id).is_some_and(|i| self.lib.games[i].backup == Backup::Online));
         self.dress_kept();
         if goes_up { self.cloud_is(1) }
         std::thread::spawn(move || {
@@ -171,7 +174,7 @@ impl App {
             Some(k) if g.played > k.checked => (4, "New saves not backed up"),
             Some(k) if k.cloud > 0 && k.cloud >= k.at => (2, "In Google Drive"),
             Some(k) if k.at == 0 => (3, "No saves found"),
-            Some(_) if g.backup == Backup::Drive && backup::signed_in() => (4, "Not in Google Drive yet"),
+            Some(_) if g.backup == Backup::Online && backup::signed_in() => (4, "Not in Google Drive yet"),
             Some(_) => (3, "Only on this PC"),
         }
     }
@@ -221,7 +224,7 @@ impl App {
     /// The answers to "where is this game backed up", and what each means.
     fn where_line(&self, label: &str, note: &str, g: &library::Game) -> Line {
         let (id, online) = (g.id, backup::signed_in());
-        let (words, each): (Vec<&str>, Vec<Backup>) = if online { (vec!["PC and Google Drive", "Only this PC", "Never"], vec![Backup::Drive, Backup::Here, Backup::Never]) } else { (vec!["On this PC", "Never"], vec![Backup::Drive, Backup::Never]) };
+        let (words, each): (Vec<&str>, Vec<Backup>) = if online { (vec!["Only this PC", "PC and Google Drive", "Never"], vec![Backup::Here, Backup::Online, Backup::Never]) } else { (vec!["On this PC", "Never"], vec![Backup::Here, Backup::Never]) };
         let now = each.iter().position(|b| *b == g.backup).unwrap_or(0);
         choice(label, note, words, now as i32, move |a, k| if let Some(i) = a.at(id) { a.lib.games[i].backup = each[k]; a.save(); a.dress_kept() })
     }
@@ -241,23 +244,34 @@ impl App {
         let mut v = vec![
             info("What this is", what),
             button("Right now", &self.kept_story(g), if self.saves.busy { "Working" } else { "Back up now" }, move |a| if a.at(id).is_some_and(|i| a.lib.games[i].backup == Backup::Never) { a.say("Choose where to back it up first") } else { a.back_up_saves(Some(id), true) }),
-            self.where_line("Back up this game", if backup::signed_in() { "\"Only this PC\" sends nothing new to Google Drive. \"Never\" makes no backups at all. Both leave the backups there are now until you delete them below." } else { "\"Never\" makes no backups of this game. The ones there are now stay until you delete them below. Google Drive can be connected in Settings > Backup." }, g).wide(),
+            self.where_line("Back up this game", if backup::signed_in() { "\"PC and Google Drive\": each time you close the game, the copy online is replaced by the newest one. \"Only this PC\" sends nothing new. \"Never\" makes no backups at all. What is there now stays until you delete it below." } else { "\"Never\" makes no backups of this game. The ones there are now stay until you delete them below. Google Drive can be connected in Settings > Backup." }, g).wide(),
         ];
+        // kept by name, by hand: no automatic backup takes their place
+        v.push(paste("Name for this save", "For example: before the last boss", &self.saves.slot, false, |a, t| a.saves.slot = t));
+        v.push(button("Save current state", "Keeps the game exactly as it is now, under that name, on this PC. Keep as many as you like: they stay until you delete them.", if self.saves.busy { "Working" } else { "Save" }, move |a| a.keep_save(id)));
+        let mine = |l: &[backup::Copy], kept: bool| l.iter().filter(|c| c.kept.is_some() == kept).cloned().collect::<Vec<_>>();
+        if let Some(Ok(l)) = &self.saves.list {
+            for c in mine(l, true) {
+                let label = c.kept.as_ref().map_or(String::new(), |k| k.0.clone());
+                let m = moment(c.at);
+                v.push(choice(&label, &format!("Saved by you {m}"), ["Go back to it", "Delete"], -1, move |a, k| if k == 0 { a.restore_saves(id, c.clone()) } else { a.drop_slot(c.clone()) }).wide().always_risky());
+            }
+        }
         match &self.saves.list {
             None => v.push(info("Go back to an older save", "Looking for backups.")),
-            Some(Ok(l)) if !l.is_empty() => {
-                let l = l.clone();
+            Some(Ok(l)) if !mine(l, false).is_empty() => {
+                let l = mine(l, false);
                 let words: Vec<String> = l.iter().map(|b| { let m = moment(b.at); if b.undo { format!("Undo: what you had {m}") } else { m[..1].to_uppercase() + &m[1..] } }).collect();
-                v.push(choice("Go back to an older save", &format!("For a broken save, or to play from an earlier point. Choose a time: {name} then continues from how it was at that time. What you have now is replaced, but it is copied first, and an Undo button appears here. Up to five backups are kept."), words, -1, move |a, k| a.restore_saves(id, l[k].clone())).wide().always_risky());
+                v.push(choice("Go back to an older save", &format!("For a broken save, or to play from an earlier point. Choose a time: {name} then continues from how it was at that time. What you have now is replaced, but it is copied first, and an Undo button appears here. Up to five automatic ones are kept."), words, -1, move |a, k| a.restore_saves(id, l[k].clone())).wide().always_risky());
             }
             _ => v.push(info("Go back to an older save", "Every backup of this game will be listed here by its time. There is none on this PC now.")),
         }
         let k = self.saves.last.each.get(&id).cloned().unwrap_or_default();
-        let here = k.at > 0 || matches!(&self.saves.list, Some(Ok(l)) if !l.is_empty());
+        let here = k.at > 0 || matches!(&self.saves.list, Some(Ok(l)) if !mine(l, false).is_empty());
         let online = k.cloud > 0 && backup::signed_in();
         if here || online {
             let all: Vec<(&str, bool, bool)> = [("From this PC", true, false), ("From Google Drive", false, true), ("From both", true, true)].into_iter().filter(|x| (!x.1 || here) && (!x.2 || online)).collect();
-            v.push(choice("Delete its backups", &format!("Deletes the copies for good. {name} itself and the save you play with stay.{}", if online { " Deleting from Google Drive also switches this game to \"Only this PC\", or the next backup would send it there again." } else { "" }), all.iter().map(|x| x.0).collect::<Vec<_>>(), -1, move |a, n| a.drop_backups(id, all[n].1, all[n].2)).wide().always_risky());
+            v.push(choice("Delete its backups", &format!("Deletes the automatic copies for good. {name} itself, the save you play with and the saves you named stay.{}", if online { " Deleting from Google Drive also switches this game to \"Only this PC\", or the next backup would send it there again." } else { "" }), all.iter().map(|x| x.0).collect::<Vec<_>>(), -1, move |a, n| a.drop_backups(id, all[n].1, all[n].2)).wide().always_risky());
         }
         v
     }
@@ -278,7 +292,7 @@ impl App {
         if self.saves.busy { return self.say("Wait until the backup is done") }
         let Some(i) = self.at(id) else { return };
         // or the next backup would bring it back there
-        if online && self.lib.games[i].backup == Backup::Drive { self.lib.games[i].backup = Backup::Here }
+        if online && self.lib.games[i].backup == Backup::Online { self.lib.games[i].backup = Backup::Here }
         self.save();
         self.saves.busy = true;
         std::thread::spawn(move || {
@@ -291,6 +305,30 @@ impl App {
                 a.dress_kept();
             });
         });
+    }
+    fn keep_save(&mut self, id: u32) {
+        if self.saves.busy { return self.say("Wait until the backup is done") }
+        let typed = self.saves.slot.trim();
+        let label = if typed.is_empty() { format!("Save of {}", moment(data::now())) } else { typed.to_string() };
+        self.saves.busy = true;
+        std::thread::spawn(move || {
+            let r = { let _job = Job::new("Keeping this save"); backup::keep_named(id, &label) };
+            later(move |a| {
+                a.saves.busy = false;
+                if r.is_ok() { a.saves.slot.clear() }
+                a.say(&match r { Ok(()) => format!("Kept as \"{label}\""), Err(e) => { data::log(&format!("keeping a save: {e}")); format!("It was not kept: {e}") } });
+                a.saves.of = 0;
+                a.look_for_saves();
+                // the box is empty again
+                a.fresh_lines();
+            });
+        });
+    }
+    fn drop_slot(&mut self, which: backup::Copy) {
+        if self.saves.busy { return }
+        if let Err(e) = backup::drop_named(&which) { data::log(&format!("deleting a kept save: {e}")); self.say(&format!("It was not deleted: {e}")) }
+        self.saves.of = 0;
+        self.look_for_saves();
     }
     fn restore_saves(&mut self, id: u32, which: backup::Copy) {
         if self.saves.busy { return }

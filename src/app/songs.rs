@@ -1,17 +1,28 @@
 //! Game music: what is heard while a game is open, and the Music tab of the Edit pop-up.
 use super::{edit::later, *};
 use crate::{music::{self, Ask, Song}, net, progress::Job, trailer};
-use std::sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}, mpsc::Sender};
+use std::sync::{Arc, atomic::{AtomicBool, AtomicU32, Ordering::Relaxed}, mpsc::Sender};
 
 #[derive(Default)]
 pub struct Tunes {
     out: Option<Sender<Ask>>, now: Option<(String, f64)>, pub due: f64,
     songs: Vec<Song>, rows: Rc<VecModel<Value>>, round: u32, words: String, note: String, button: &'static str,
-    /// The song that is tried, and where it plays from once YouTube has said so.
+    /// The song that is tried, and its file once it is here.
     listen: Option<(usize, Option<String>)>, saving: Option<String>,
+    /// Where in the tried song it is, and how long that is, in seconds. Paused.
+    at: (f64, f64), paused: bool,
     /// "Download all": how many are done, of how many, and the switch that ends it.
     pub all: Option<(usize, usize, Arc<AtomicBool>)>,
 }
+/// Changes whenever another song is wanted, or none: a wait for the one before then ends.
+static WANTED: AtomicU32 = AtomicU32::new(0);
+/// What to say and what to offer when YouTube did not give it. Asks GitHub, so not on the screen's thread.
+fn failed(e: &str) -> (String, &'static str) {
+    if e == music::BUSY { ("YouTube is still asking us to wait. Try again in a few minutes.".into(), "") }
+    else if music::newer() { (format!("{e}. There is a newer yt-dlp, which may help."), "Get the newest yt-dlp") }
+    else { (format!("{e}. Try another song, or try again later."), "") }
+}
+const WAITING: &str = "YouTube is asking us to wait. Trying again in 45 seconds.";
 const ASK: &str = "Music comes from YouTube, fetched by yt-dlp, a free separate program (about 18 MB, from github.com/yt-dlp). YouTube does not allow saving its videos, so this is up to you.";
 
 impl App {
@@ -22,18 +33,44 @@ impl App {
         let loud = self.trailer == 3 && self.clip.is_none() && !self.muted;
         let want = match &self.tunes.listen {
             _ if away => None,
-            Some((_, url)) => url.clone().map(|u| (u, 0.7)),
+            Some((_, file)) => file.clone().map(|f| (f, 0.7)),
             None if (self.open || self.full && self.s.hover_music) && self.keep && self.s.music && !loud => self.lib.games.get(self.sel).filter(|g| !g.no_music && g.music.is_some()).and_then(|_| music::kept(self.files(self.sel).dir())).map(|p| (p.display().to_string(), self.s.music_volume)),
             None => None,
         };
         if want == self.tunes.now { return }
-        if want.is_some() && self.tunes.out.is_none() { self.tunes.out = Some(music::player(|| later(|a| a.music_failed()))) }
+        if want.is_some() && self.tunes.out.is_none() { self.tunes.out = Some(music::player(|| later(|a| a.music_failed()), |t, long| later(move |a| a.song_at(t, long)))) }
         if let Some(o) = &self.tunes.out { let _ = o.send(match &want { Some((w, v)) => Ask::Play(w.clone(), *v), None => Ask::Stop }); }
         self.tunes.now = want;
     }
     fn music_failed(&mut self) { if self.tunes.listen.is_some() { self.hush(); self.song_note("This one cannot be played here. Downloading it may still work.", "") } }
+    fn song_at(&mut self, t: f64, long: f64) {
+        if !matches!(self.tunes.listen, Some((_, Some(_)))) { return }
+        self.tunes.at = (t, long);
+        self.dress_time();
+    }
+    fn dress_time(&self) {
+        let ((t, long), clock) = (self.tunes.at, |s: f64| format!("{}:{:02}", s as u64 / 60, s as u64 % 60));
+        self.set("song-part", num(if long > 0. { (t / long) as f32 } else { 0. }));
+        self.set("song-clock", Value::String(if long > 0. { format!("{} / {}", clock(t), clock(long)) } else { String::new() }.into()));
+        self.set("song-paused", Value::Bool(self.tunes.paused));
+    }
+    /// To this part of the tried song, 0 to 1; or some seconds on or back.
+    pub fn seek_song(&mut self, part: f64) {
+        if !matches!(self.tunes.listen, Some((_, Some(_)))) { return }
+        if let Some(o) = &self.tunes.out { let _ = o.send(Ask::Seek(part)); }
+    }
+    pub fn skip_song(&mut self, seconds: f64) { let (t, long) = self.tunes.at; if long > 0. { self.seek_song((t + seconds) / long) } }
+    pub fn pause_song(&mut self) {
+        if !matches!(self.tunes.listen, Some((_, Some(_)))) { return }
+        self.tunes.paused = !self.tunes.paused;
+        if let Some(o) = &self.tunes.out { let _ = o.send(Ask::Pause(self.tunes.paused)); }
+        self.dress_time();
+    }
     /// Ends the listening in the pop-up; the trailer goes on.
     pub fn hush(&mut self) {
+        WANTED.fetch_add(1, Relaxed);
+        (self.tunes.at, self.tunes.paused) = ((0., 0.), false);
+        self.dress_time();
         if let Some((i, _)) = self.tunes.listen.take() { self.song_row(i); self.tune(); if self.trailer == 3 && let Some(p) = &self.player { p.send(Cmd::Play) } }
     }
 
@@ -55,11 +92,15 @@ impl App {
         if self.tunes.words.is_empty() { return self.song_note("What should I look for?", "") }
         self.song_note("Searching YouTube", "");
         let (round, words) = (self.tunes.round, self.tunes.words.clone());
-        std::thread::spawn(move || { let r = music::search(&words); later(move |a| if a.tunes.round == round { a.found_songs(r) }) });
+        let mine = WANTED.load(Relaxed);
+        std::thread::spawn(move || {
+            let r = music::patiently(|| music::search(&words), || WANTED.load(Relaxed) == mine, || later(move |a| if a.tunes.round == round { a.song_note(WAITING, "") })).map_err(|e| failed(&e));
+            later(move |a| if a.tunes.round == round { a.found_songs(r) })
+        });
     }
-    fn found_songs(&mut self, r: Result<Vec<Song>, String>) {
+    fn found_songs(&mut self, r: Result<Vec<Song>, (String, &'static str)>) {
         match r {
-            Err(e) => self.song_note(&format!("{e}. YouTube changes often: a newer yt-dlp may help."), "Get the newest yt-dlp"),
+            Err((note, button)) => self.song_note(&note, button),
             Ok(s) if s.is_empty() => self.song_note("Nothing found. Try other words.", ""),
             Ok(s) => {
                 self.tunes.songs = s;
@@ -108,14 +149,19 @@ impl App {
         self.tunes.listen = Some((i, None));
         self.tune();
         self.song_row(i);
-        let round = self.tunes.round;
-        std::thread::spawn(move || { let r = music::stream(&id); later(move |a| {
-            if a.tunes.round != round || a.tunes.listen != Some((i, None)) { return }
-            match r {
-                Ok(url) => { a.tunes.listen = Some((i, Some(url))); a.tune(); a.song_row(i) }
-                Err(e) => { a.hush(); a.song_note(&format!("{e}. A newer yt-dlp may help."), "Get the newest yt-dlp") }
-            }
-        }) });
+        self.song_note("", "");
+        let (round, mine) = (self.tunes.round, WANTED.load(Relaxed));
+        std::thread::spawn(move || {
+            let wanted = move || WANTED.load(Relaxed) == mine;
+            let r = music::patiently(|| music::fetch(&id, &Job::new("Getting the song")), wanted, || later(move |a| if WANTED.load(Relaxed) == mine { a.song_note(WAITING, "") })).map_err(|e| if wanted() { failed(&e) } else { (e, "") });
+            later(move |a| {
+                if a.tunes.round != round || !wanted() || a.tunes.listen != Some((i, None)) { return }
+                match r {
+                    Ok(file) => { a.song_note("", ""); a.tunes.listen = Some((i, Some(file.display().to_string()))); a.tune(); a.song_row(i) }
+                    Err((note, button)) => { a.hush(); a.song_note(&note, button) }
+                }
+            })
+        });
     }
     pub fn choose_song(&mut self, i: usize) {
         let (Some(s), Some(g)) = (self.tunes.songs.get(i).cloned(), self.at(self.edit.id)) else { return };
@@ -127,12 +173,12 @@ impl App {
         if self.tunes.now.as_ref().is_some_and(|n| Path::new(&n.0).starts_with(&dir)) { self.lib.games[g].music = None; self.tune() }
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(700));
-            let r = music::download(&s.id, &dir, &Job::new(&format!("Music: {}", s.title)));
+            let r = music::patiently(|| music::download(&s.id, &dir, &Job::new(&format!("Music: {}", s.title))), || true, || later(|a| a.song_note(WAITING, ""))).map_err(|e| failed(&e));
             later(move |a| {
                 a.tunes.saving = None;
                 match r {
-                    Ok(()) => a.has_song(game, s),
-                    Err(e) => a.song_note(&format!("{e}. A newer yt-dlp may help."), "Get the newest yt-dlp"),
+                    Ok(()) => { a.song_note("", ""); a.has_song(game, s) }
+                    Err((note, button)) => a.song_note(&note, button),
                 }
                 for n in 0..a.tunes.songs.len() { a.song_row(n) }
                 a.dress_songs();
@@ -184,8 +230,9 @@ impl App {
                 }
                 if stop.load(Relaxed) { return }
                 if with_music && g.music.is_none() && !g.no_music {
-                    match music::search(&format!("{} main theme", g.name)) {
-                        Ok(l) => if let Some(s) = music::sure(&g.name, &l).cloned() { if music::download(&s.id, f.dir(), &Job::new(&format!("Music: {}", g.name))).is_ok() { later(move |a| a.has_song(g.id, s)) } else { failed += 1 } },
+                    let going = || !stop.load(Relaxed);
+                    match music::patiently(|| music::search(&format!("{} main theme", g.name)), going, || {}) {
+                        Ok(l) => if let Some(s) = music::sure(&g.name, &l).cloned() { if music::patiently(|| music::download(&s.id, f.dir(), &Job::new(&format!("Music: {}", g.name))), going, || {}).is_ok() { later(move |a| a.has_song(g.id, s)) } else { failed += 1 } },
                         Err(_) => failed += 1,
                     }
                 }

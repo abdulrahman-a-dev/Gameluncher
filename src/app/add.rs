@@ -90,6 +90,9 @@ impl App {
             "reset-part" => self.reset_part(),
             "sharpen" => self.sharpen_one(),
             "forget-song" => self.forget_song(),
+            "pause-song" => self.pause_song(),
+            "song-back" => self.skip_song(-10.),
+            "song-on" => self.skip_song(10.),
             "get-tool" => self.get_tool(),
             "search" => { self.typing_search(true); let q = self.query.clone(); self.set_typed(q); self.keyboard(true) }
             _ => {}

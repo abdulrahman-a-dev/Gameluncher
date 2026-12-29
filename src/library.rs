@@ -42,9 +42,10 @@ pub struct Game {
 #[serde(default)]
 pub struct Library { pub games: Vec<Game>, next: u32, pub folders: Vec<PathBuf>, pub ignored: Vec<PathBuf> }
 
-/// Drive: on this PC, and in Google Drive once that is connected.
+/// Here: on this PC only. Online: also in Google Drive, where each backup replaces the one before. Until 2026-12-29 every game went online
+/// by itself and was written down as "Drive": that now reads as Here, as the owner wanted.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
-pub enum Backup { #[default] Drive, Here, Never }
+pub enum Backup { Online, #[default] #[serde(alias = "Drive")] Here, Never }
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
 pub enum Sort { #[default] Played, Name, Playtime }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]

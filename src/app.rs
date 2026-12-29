@@ -593,6 +593,7 @@ fn make(def: &ComponentDefinition, old: Option<&ComponentInstance>) -> R<Compone
     on("seen", Box::new(move |v| { let i = int(v) as usize; SEEN.with_borrow_mut(|s| s.push((i, matches!(v.get(1), Some(Value::Bool(true)))))); Value::Void }))?;
     on("find-songs", Box::new(|v| { if let Some(Value::String(t)) = v.first() { app(|a| a.find_songs(t)); } Value::Void }))?;
     on("listen", Box::new(move |v| { let n = int(v) as usize; app(|a| a.listen(n)); Value::Void }))?;
+    on("seek-song", Box::new(|v| { if let Some(Value::Number(n)) = v.first() { let n = *n; app(|a| a.seek_song(n)); } Value::Void }))?;
     on("choose-song", Box::new(move |v| { let n = int(v) as usize; app(|a| a.choose_song(n)); Value::Void }))?;
     on("write", Box::new(|v| { if let Some(Value::String(t)) = v.first() { app(|a| a.write(t)); } Value::Void }))?;
     on("type-key", Box::new(|v| { if let Some(Value::String(t)) = v.first() { app(|a| a.type_key(t)); } Value::Void }))?;
