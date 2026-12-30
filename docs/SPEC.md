@@ -234,7 +234,7 @@ Closing plays the same thing backwards in 560 ms, ending on the same slice.
 - In the mockup the search is real and the download is faked. The app uses yt-dlp for search and download, and plays the audio itself.
 - **Launch:**
 ![Launch](shots/14-launch.jpg)
-  The game's picture fills the screen (from 118% to 100%) and the logo grows in from 80%, in 1.1 seconds. At about 2.2 seconds both fade and the launcher closes.
+  The game's picture fills the screen (from 118% to 100%) and the logo grows in from 80%, in 1.1 seconds. The picture stays until the game's window is there (owner, 2026-12-30), then both fade and the launcher closes. Esc or B goes back to the library while the game goes on opening.
 
 ## 9b. Settings and customization
 The owner asked for more settings, more customization and more of everything. Everything marked here beyond the mockup is **proposed**: build it, keep each default equal to the mockup, and show the owner.
@@ -393,7 +393,7 @@ IGDB was left out: it needs a secret that cannot safely ship inside a shared app
 1. Launch animation, start the game.
 2. The interface **exits completely**. A tiny watcher without a window stays (proposed).
 3. The watcher counts time while any program from the game's folder is running. This covers games that start a second exe, and Steam games.
-4. When the game ends, the launcher opens again on that game's page.
+4. When the game's **window** is gone, the launcher opens again on that game's page, about a second later (owner, 2026-12-30: it took 8 seconds and more). Programs of the game that still end are waited for in the background; only then the time is counted and the saves are backed up. A window without a title bar that does not cover the screen is a loading picture, unless it stays for 4 seconds. A small window that was there under 30 seconds can be a launcher: 4 seconds are left for the game to follow it.
 5. If nothing starts within 60 seconds, come back and say so.
 
 **Play stats** (owner, 2026-12-29): on the game page above the description: played in total, last played, times played, usually, longest, and bars for the last 12 weeks, or 12 months for what goes back further. Pointing at a bar says how much. Every session is kept in the library. Older ones come from Playnite's add-on GameActivity, read only; sessions that begin within two minutes of each other count once.

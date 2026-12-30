@@ -25,12 +25,35 @@ impl App {
         self.set("launch", num(1.));
         // the game starts when the movement has settled, and the launcher goes when both have faded
         let ms = |t: f64| (t / self.s.speed) as u64;
-        after(ms(1200.), move |a| if keep {
+        after(ms(1200.), move |a| if keep && a.launching {
             a.save();
-            if let Err(e) = play::send_watcher(id) { data::log(&format!("no watcher: {e}")); a.launched(false); a.say("Windows did not let me start it") }
+            let from = data::now();
+            match play::send_watcher(id) { Ok(()) => a.wait_open(id, from), Err(e) => { data::log(&format!("no watcher: {e}")); a.launched(false); a.say("Windows did not let me start it") } }
         });
-        after(ms(2200.), |a| if a.launching { a.set("launch", num(2.)) });
-        after(ms(3000.), |a| if a.launching { a.launched(true) });
+        if !keep { after(ms(2200.), |a| a.set("launch", num(2.))); after(ms(3000.), |a| a.launched(true)) }
+    }
+    /// The picture stays until the game's window is there.
+    fn wait_open(&mut self, id: u32, from: i64) {
+        if !self.launching { return }
+        match play::opening(id, from) {
+            play::Opening::Open(w) => {
+                // what it shows first is often still black
+                after(500, move |a| if a.launching { play::to_front(w); a.set("launch", num(2.)); after((800. / a.s.speed) as u64, |a| if a.launching { a.launched(true) }) });
+            }
+            play::Opening::Over => self.played(),
+            // a game without a window that can be seen: its programs run
+            play::Opening::Waiting if data::now() - from > 90 => self.launched(true),
+            play::Opening::Waiting => after(120, move |a| a.wait_open(id, from)),
+        }
+    }
+    /// Esc or B while a game loads: back to the library, the game goes on opening.
+    pub fn leave_launch(&mut self) {
+        // a library that is being restored must not be disturbed
+        if !play::STARTING.load(SeqCst) { return }
+        (self.launching, self.playing) = (false, true);
+        play::STARTING.store(false, SeqCst);
+        self.set("launch", num(0.));
+        self.tune();
     }
     /// The sharpest picture there is; the full one may still be on its way.
     pub fn launch_picture(&mut self) {
@@ -61,8 +84,17 @@ impl App {
     pub fn played(&mut self) {
         if !self.keep { return }
         let (over, on) = play::sessions();
-        self.playing = !on.is_empty();
+        // it ended before it had a window: the loading picture goes
+        if self.launching && play::STARTING.load(SeqCst) && let Some(g) = self.lib.games.get(self.sel) && over.iter().any(|o| o.1.game == g.id) { self.launched(false) }
+        // a game that is still ending: show it now, count it once it is over
+        let closing = play::closing();
+        self.playing = on.len() > closing.is_some() as usize;
         self.asleep();
+        thread_local!(static SHOWN: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) });
+        if let Some(id) = closing {
+            if SHOWN.replace(Some(id)) != Some(id) && let Some(i) = self.at(id) { self.show_played(i) }
+            after(500, |a| a.played());
+        }
         let mut back = None;
         for (file, s) in &over {
             if let Some(i) = self.at(s.game) {
@@ -82,11 +114,14 @@ impl App {
         // the saves are new now
         if self.s.backup { self.back_up_saves(if let [(_, s)] = &over[..] { Some(s.game) } else { None }, false) }
         if let Some((i, problem)) = back {
-            self.select(i);
-            self.follow(true);
-            if self.opens() != Opens::Always { self.open_game(true) }
+            if SHOWN.take() != Some(self.lib.games[i].id) { self.show_played(i) }
             if !problem.is_empty() { let n = self.lib.games[i].name.clone(); self.say(&format!("{n} did not start: {problem}")) }
         }
+    }
+    fn show_played(&mut self, i: usize) {
+        self.select(i);
+        self.follow(true);
+        if self.opens() != Opens::Always { self.open_game(true) }
     }
     /// The last games, for a right click on the taskbar button.
     pub fn jumps(&self) {

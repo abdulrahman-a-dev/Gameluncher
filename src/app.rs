@@ -752,6 +752,8 @@ pub fn run(settings: Option<Settings>) -> R<()> {
     else if a.script.is_none() { input::listen() }
     APP.with(|x| *x.borrow_mut() = Some(a));
     handle.show()?;
+    // a game was closed: Windows would leave the launcher behind the other windows
+    if arg("--back") { launch::after(1, |a| if !a.driven { a.inst.window().with_winit_window(|w| w.focus_window()); }) }
     if tray { shell::tray(true); if quiet { handle.window().with_winit_window(|w| w.set_visible(false)); } }
     slint::run_event_loop_until_quit()?;
     shell::tray(false);
@@ -773,7 +775,7 @@ pub fn come_forward() {
     let _ = slint::invoke_from_event_loop(|| { app(|a| {
         if std::mem::take(&mut a.away) { a.inst.window().with_winit_window(|w| w.set_visible(true)); a.asleep(); }
         a.inst.window().set_minimized(false);
-        a.inst.window().with_winit_window(|w| w.focus_window());
+        if !a.driven { a.inst.window().with_winit_window(|w| w.focus_window()); }
         a.played();
     }); });
 }

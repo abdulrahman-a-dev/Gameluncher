@@ -282,7 +282,7 @@ impl App {
         if !self.open && !resting { return busy }
         if self.about_at > 0. { if now >= self.about_at { self.about_at = 0.; self.show_about() } else { busy = true } }
         for (i, on) in SEEN.take() { if on { self.seen.insert(i); } else { self.seen.remove(&i); } }
-        if !self.about_pics.is_empty() && !self.launching { if now - self.opened_at > 1.2 && self.about_left.is_empty() { self.fetch_about_pics() } else { busy = true } }
+        if !self.about_pics.is_empty() { if self.launching {} else if now - self.opened_at > 1.2 && self.about_left.is_empty() { self.fetch_about_pics() } else { busy = true } }
         // one player for all: the trailer, or once that is scrolled away, the description's video in the middle of the window
         let past = self.page.pos > 0.6 * self.art_high();
         let clip = if !past { None } else if self.page_moves { self.clip } else {

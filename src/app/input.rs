@@ -112,6 +112,7 @@ pub fn stick_dir(x: f32, y: f32, now: Option<i8>) -> Option<i8> {
 pub fn rolled(v: f32) { app(|a| if a.awake { a.roll = v; a.inst.window().request_redraw() }); }
 pub fn pressed(b: Pad, down: bool, sony: bool) {
     if app(|a| a.awake) != Some(true) { return }
+    if app(|a| a.launching) == Some(true) { if down && b == Pad::Btn("b") { app(|a| a.leave_launch()); } return }
     // the first touch of a controller can bring full screen
     if down && app(|a| { let go = a.s.pad_full && !a.full && a.catching.is_none(); if go { a.pad = true; a.mode(true); a.inst.window().request_redraw() } go }) == Some(true) { return }
     if let Pad::Dir(d) = b {
@@ -270,6 +271,7 @@ impl App {
     pub fn key(&mut self, t: &str, repeat: bool, spots: &[Spot]) -> bool {
         use slint::platform::Key::*;
         let is = |k: slint::platform::Key| t.starts_with(char::from(k));
+        if self.launching { if is(Escape) { self.leave_launch() } return true }
         if repeat && !is(Backspace) && !is(Tab) { return true }
         self.pad = false;
         if is(Escape) { if self.full && !self.keys_on && !self.popup_on && !self.open && self.query.is_empty() { self.mode(false) } else if self.full && self.opens() == Opens::Always && self.peek && !self.keys_on && !self.popup_on && self.query.is_empty() { self.mode(false) } else { self.go_back() } }
@@ -368,7 +370,7 @@ impl App {
 pub fn key(t: &str, repeat: bool) -> bool {
     if !repeat && app(|a| a.caught(keys::key_name(t), false, t.starts_with(char::from(slint::platform::Key::Escape)))) == Some(true) { return true }
     if let Some(d) = arrow(t) {
-        if !repeat { app(|a| { let n = a.now(); a.held.press(d, n); a.pad = false }); go(d, false) }
+        if !repeat && app(|a| a.launching) != Some(true) { app(|a| { let n = a.now(); a.held.press(d, n); a.pad = false }); go(d, false) }
         return true
     }
     let spots = if t.starts_with(char::from(slint::platform::Key::Tab)) { look_around() } else { vec![] };
