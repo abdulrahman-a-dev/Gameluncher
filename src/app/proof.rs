@@ -130,7 +130,7 @@ pub fn sample(n: usize) -> Library {
 }
 
 /// `gameluncher --sample --drive`: a window outside the screen that does what it reads, for checking looks without disturbing anyone.
-/// One order per line: wait MS, key NAME, down NAME, up NAME, pad a, mouse X Y, click X Y, wheel X Y D, look THEME full|normal, edge N, cloud N, size W H, shot FILE, film NAME MS MS ..., quit
+/// One order per line: wait MS, key NAME, down NAME, up NAME, pad a, mouse X Y, click X Y, drag X Y X2, wheel X Y D, look THEME full|normal, edge N, cloud N, size W H, shot FILE, film NAME MS MS ..., quit
 pub fn drive() {
     use slint::{LogicalPosition, platform::{Key, PointerEventButton, WindowEvent as E}};
     std::thread::spawn(|| for line in std::io::stdin().lines().map_while(Result::ok) {
@@ -162,6 +162,8 @@ pub fn drive() {
                 "pad" => { let b = match keys::PADS.iter().find(|p| p.0 == w[1]) { Some(p) => input::Pad::Btn(p.0), None => input::Pad::Dir(["left", "right", "up", "down"].iter().position(|x| *x == w[1]).unwrap_or(0) as i8) }; app(|a| a.awake = true); input::pressed(b, true, false); input::pressed(b, false, false) }
                 "mouse" => mouse(),
                 "click" => { mouse(); send(E::PointerPressed { position: at, button: PointerEventButton::Left }); send(E::PointerReleased { position: at, button: PointerEventButton::Left }) }
+                // drag X Y X2: held and moved sideways
+                "drag" => { mouse(); let b = PointerEventButton::Left; send(E::PointerPressed { position: at, button: b }); let mut p = at; for i in 1..=10 { p.x = at.x + (n(3) - at.x) * i as f32 / 10.; send(E::PointerMoved { position: p }); slint::platform::update_timers_and_animations() } send(E::PointerReleased { position: p, button: b }) }
                 "wheel" => send(E::PointerScrolled { position: at, delta_x: 0., delta_y: n(3) }),
                 "look" => { app(|a| a.look(&w[1], w[2] == "full").unwrap()); }
                 "edge" => { app(|a| { let old = a.s.clone(); a.s.edge = n(1) as u8; a.apply(&old); a.dress_settings() }); }
@@ -172,7 +174,7 @@ pub fn drive() {
                 "tab" => { app(|a| { let (x, y) = a.size(); if !a.popup_on { a.action("edit", [x / 2., y / 2.]) } a.edit_tab(n(1) as usize) }); }
                 "theme" => { app(|a| a.add_theme(w[1..].join(" ").into())); }
                 "close" => win.window().dispatch_event(E::CloseRequested),
-                "state" => { app(|a| println!("theme {} full {} open {} peek {} game {} focus {:?} layer {} count {} camera {:.0} page {:.0} trailer {} music {}", a.theme, a.full, a.open, a.peek, a.lib.games[a.sel].name, a.focus, a.layer(), a.count, a.camera.pos, a.page.pos, a.trailer, a.tunes.now.is_some())); }
+                "state" => { app(|a| println!("theme {} full {} open {} peek {} game {} focus {:?} layer {} count {} camera {:.0} page {:.0} trailer {} music {}", a.theme, a.full, a.open, a.peek, a.lib.games[a.sel].name, a.focus, a.layer(), a.count, a.camera.pos, a.page.pos, a.trailer, a.tunes.now.is_some())); app(|a| println!("page {:.0} x {:.0}, picture {}", a.told("page-wide"), a.told("page-art"), a.panel_px)); }
                 "sync" => { app(|a| a.sync_saves(true)); }
                 "newer" => { app(|a| a.pretend_newer()); }
                 "cloud" => { app(|a| a.cloud_is(n(1) as i32)); }

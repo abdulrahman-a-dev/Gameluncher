@@ -115,7 +115,7 @@ All themes, above all full screen: a player holds a direction on the controller 
 **Opening a game: side panel**
 ![Side panel open](shots/02-glow-normal-open.jpg)
 ![Panel frames](shots/a4-glow-normal-panel.jpg)
-- Panel 420 px wide, 16 px from the window edges, slides in from the right in 500 ms (ease).
+- Panel **46% of the window's width**, at least 420 px (owner, 2026-12-30: more of the trailer, less of it behind the logo; it was 420 px). Its left edge can be **dragged** from 420 px to 60% of the window (owner, 2026-12-30); a double click goes back. Kept for each theme. Nothing about the page's size is fixed in the program: a theme sets it, and the launcher makes the pictures to fit (`Grip`, `GamePage` in the theme guide). The trailer on it is 16:9, at most 55% of the window's height, the logo at most 300 × 130 px. In a narrow window the bar's search box gets shorter, then the whole bar smaller. 16 px from the window edges, slides in from the right in 500 ms (ease).
 - At the same time the covers glide to their new places in 500 ms (ease), and the bottom bar re-centers in the space left. Nothing jumps.
 - Clicking another game while it is open changes the panel, with a 450 ms picture fade. Hover does not change it.
 - Close with the X or Esc. Everything glides back and the same game stays selected.

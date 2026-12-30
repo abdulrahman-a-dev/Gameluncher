@@ -68,7 +68,7 @@ struct App {
     camera: Camera, following: Follow, /** the selected game was in view on the last picture */ in_view: bool, /** the selected game, its slot, and where that was on the last picture of the grid */ stood: Option<(usize, usize, f32)>, wheel: bool, mouse: (f64, f64), mouse_moved: bool,
     picked_at: f64, quick: bool, rims: [wgpu::Texture; 3], lit: [i32; 3], lit_now: usize,
     slice_at: f64, slice_time: f32, slice_curve: [f32; 4], slide_at: f64, slide_new: bool, list_wide: f32, glide_until: f64,
-    backs: HashMap<(usize, Cut), wgpu::Texture>, back_order: Vec<(usize, Cut)>, back_shown: Option<(usize, Cut)>, back_b: bool, asked: Vec<(usize, Cut)>, screen: (u32, u32),
+    backs: HashMap<(usize, Cut), wgpu::Texture>, back_order: Vec<(usize, Cut)>, back_shown: Option<(usize, Cut)>, back_b: bool, asked: Vec<(usize, Cut)>, /** how wide the pictures for a page at the side are made */ panel_px: u32, screen: (u32, u32),
     soft: Option<wgpu::Texture>, open: bool, opened_at: f64, trailer: u8, muted: bool,
     page: Camera, page_moves: bool, page_b: bool, page_shown: Option<(usize, Cut)>, about_at: f64, about_id: Option<u32>, about_rows: Rc<VecModel<Value>>, about_left: std::collections::VecDeque<Value>, player_asked: bool, closed_at: f64, launching: bool,
     // where the focus is: a spot, or "" for the games (or for the page while `in_page`)
@@ -164,16 +164,16 @@ impl App {
     fn fetch_back(&mut self, key: (usize, Cut)) {
         if self.backs.contains_key(&key) || self.asked.contains(&key) { return }
         self.asked.push(key);
-        let (d, q, files, id, (sw, sh), blur) = (self.g.device.clone(), self.g.queue.clone(), self.files(key.0), self.lib.games[key.0].id, self.screen, self.s.blur as f32);
+        let (d, q, files, id, (sw, sh), blur, px) = (self.g.device.clone(), self.g.queue.clone(), self.files(key.0), self.lib.games[key.0].id, self.screen, self.s.blur as f32, self.panel_px);
         let _ = self.work.send(Box::new(move || {
-            let kept = files.made(&match key.1 { Cut::Soft if blur == 50. => "soft.png".into(), Cut::Soft => format!("soft-{blur}.png"), Cut::Panel => "panel.jpg".into(), Cut::Full => format!("full-{sw}x{sh}.jpg"), Cut::Wide => format!("wide-{sw}x{sh}.jpg") });
+            let kept = files.made(&match key.1 { Cut::Soft if blur == 50. => "soft.png".into(), Cut::Soft => format!("soft-{blur}.png"), Cut::Panel => format!("panel-{px}.jpg"), Cut::Full => format!("full-{sw}x{sh}.jpg"), Cut::Wide => format!("wide-{sw}x{sh}.jpg") });
             let p = gfx::open(&kept).unwrap_or_else(|| {
                 let hero = files.open(Kind::Back);
                 // cut to the shape it is shown in, never larger than the picture really is
                 let to = |h: &image::RgbaImage, w: u32, high: u32| { let k = (h.height() as f32 / high as f32).min(h.width() as f32 / w as f32).min(1.); gfx::fill(h, (w as f32 * k) as u32, (high as f32 * k) as u32) };
                 // without a background the cover's colors stand in: blurred, because enlarging it sharp would look bad
                 let p = match (&hero, key.1) {
-                    (Some(h), Cut::Soft) => gfx::blurred_stage(h, blur), (Some(h), Cut::Full) => to(h, sw, sh), (Some(h), Cut::Wide) => to(h, sw, sh * 6 / 10), (Some(h), Cut::Panel) => to(h, 840, 600),
+                    (Some(h), Cut::Soft) => gfx::blurred_stage(h, blur), (Some(h), Cut::Full) => to(h, sw, sh), (Some(h), Cut::Wide) => to(h, sw, sh * 6 / 10), (Some(h), Cut::Panel) => to(h, px, px * 9 / 16),
                     (None, _) => gfx::blurred_stage(&files.cover(""), 50.),
                 };
                 let _ = std::fs::create_dir_all(kept.parent().unwrap());
@@ -217,6 +217,8 @@ impl App {
                 let key = (i, cut);
                 self.asked.retain(|k| *k != key);
                 self.backs.insert(key, t);
+                // the same picture again, sharper
+                if cut == Cut::Panel && self.page_shown == Some(key) { self.page_shown = None }
                 self.back_order.push(key);
                 // at most 100 MB on the graphics card
                 let bytes = |t: &wgpu::Texture| t.width() as usize * t.height() as usize * 4;
@@ -274,6 +276,7 @@ impl App {
         for (n, v) in [("speed", self.s.speed), ("cover-size", self.s.cover), ("row-size", self.s.row), ("dark", self.s.dark)] { self.set(n, num(v as f32)) }
         for (n, v) in [("calm", self.calm), ("names", self.s.names), ("hours", self.s.hours)] { self.set(n, Value::Bool(v)) }
         self.set("edge", num(self.s.edge as f32));
+        self.set("panel", num(self.s.panels.get(&self.theme).map_or(0., |&p| p as f32)));
         self.dress_pads();
     }
 
@@ -586,6 +589,7 @@ fn make(def: &ComponentDefinition, old: Option<&ComponentInstance>) -> R<Compone
     on("new-id", Box::new(|_| Value::String(input::new_id().into())))?;
     on("measured", Box::new(move |v| { MEASURED.with_borrow_mut(|m| m.push((int(v) as usize, int(&v[1..]), int(&v[2..])))); Value::Void }))?;
     on("set-volume", Box::new(move |v| { let x = int(v); app(|a| a.set_volume(x as f64)); Value::Void }))?;
+    on("keep-panel", Box::new(|_| { edit::later(|a| a.keep_panel()); Value::Void }))?;
     on("page-wheel", Box::new(move |v| { let d = int(v); app(|a| a.scroll_page(-d * 1.6)); Value::Void }))?;
     on("set-to", Box::new(move |v| { let (l, k) = (int(v) as usize, int(&v[1..]) as usize); edit::later(move |a| a.answered(l, settings::Got::Pick(k))); Value::Void }))?;
     on("set-text", Box::new(move |v| { let l = int(v) as usize; if let Some(Value::String(t)) = v.get(1) { let t = t.to_string(); edit::later(move |a| a.answered(l, settings::Got::Text(t))) } Value::Void }))?;
@@ -691,7 +695,7 @@ pub fn run(settings: Option<Settings>) -> R<()> {
         picked_at: 0., quick: false, rims, lit: [-1; 3], lit_now: 0, slice_at: 0., slice_time: 0.55, slice_curve: EASE, slide_at: -9., slide_new: false, list_wide: 0., glide_until: 0., screen,
         page: Camera::default(), page_moves: false, page_b: false, page_shown: None, about_at: 0., about_id: None, about_rows: Default::default(), about_left: Default::default(), player_asked: false, closed_at: 0., launching: false,
         focus: String::new(), in_page: false, by_keys: false, level: false, before: vec![], want: 0, ask: 0, push: 0, reveal: 0, done: 0, keys_on: false, keys_search: false, typed: String::new(), pad: false, sony: false, awake: true, peek: false, trail: vec![], aiming: false, wait_hover: None,
-        backs: HashMap::new(), back_order: vec![], back_shown: None, back_b: false, asked: vec![], soft: None, open: false, opened_at: 0., trailer: 0, muted,
+        backs: HashMap::new(), back_order: vec![], back_shown: None, back_b: false, asked: vec![], panel_px: 1280, soft: None, open: false, opened_at: 0., trailer: 0, muted,
         player: None, pictures: vec![], trailers, trailers_asked: Default::default(), tunes: Default::default(), saves: Default::default(), part: 0, setting_rows: Default::default(), clips: vec![], seen: Default::default(), clip: None, about_pics: vec![], work, net, start, last: 0., unglide: 0,
         script: arg("--proof").then(Script::default), first_frame: None, pictures_ready: None, waiting: 0,
     };

@@ -56,7 +56,7 @@ Put these two in a folder of their own, then Settings > Themes > "From a folder"
 ----- theme.slint -----
 import { App, Move, Place, Backdrop, Keys } from "@launcher/app.slint";
 import { Look, Bar, Notice, Popups, Launch, Empty, Nothing } from "@launcher/parts.slint";
-import { GamePage } from "@launcher/page.slint";
+import { GamePage, Grip } from "@launcher/page.slint";
 export { App }
 
 export component Theme inherits Window {
@@ -104,14 +104,16 @@ export component Theme inherits Window {
     Nothing { x: 48px; y: 48px; }
     Bar { x: (parent.width - self.width) / 2; y: parent.height - 56px; width: self.preferred-width; }
 
-    // the open game
+    // the open game: a third of the window, or what the player dragged it to
+    property <length> panel: Math.max(420px, root.width * (App.panel > 0 ? App.panel : 0.33));
     Rectangle {
         property <float> t: App.open ? 1 : 0;
         animate t { duration: Move.t(400ms); easing: Move.ease; }
         visible: t > 0;
-        x: root.width - 420px * t; width: 420px; height: 100%; clip: true;
+        x: root.width - panel * t; width: panel; height: 100%; clip: true;
         background: Look.card;
         GamePage { width: 100%; height: 100%; kind: "side"; window-height: root.height; }
+        Grip { x: 0px; height: 100%; enabled: App.open; panel: root.panel; window: root.width; }
     }
 
     // every theme needs these, last, so that they are on top
@@ -137,13 +139,18 @@ WHAT YOU CAN USE
   Look        colors and corners of the ready parts: set them in `init`
   Bar, Hints, Notice, Popups, Launch, Empty, Nothing, Typing, Spot, Star, Field
 "@launcher/page.slint"
-  GamePage    the open game: trailer, logo, Play, description
+  GamePage    the open game: trailer, logo, Play, description. Give it any size: the launcher makes the picture sharp for it.
+              art-high (the trailer's height), logo-wide and logo-high (the logo at most) can be set. Without them they fit the page
+  Grip        put it over the edge of a panel and the player can drag it wider or narrower: see the example.
+              least and most are the limits, right: true is for a panel at the left. The launcher remembers App.panel for each theme
 
 The comments in the launcher's own themes\shared\app.slint explain every value.
 
 
 GOOD TO KNOW
 
+- Work out sizes from root.width and root.height instead of fixed numbers, so that the theme fits every window.
+  When a panel can be dragged, the list and the Bar beside it have to make room for it: see `panel` in Glow.
 - Everything that can be pressed needs a `Spot` inside, or the controller cannot reach it. The ready parts have one.
 - Give everything outside the window `visible: false`, as above. Otherwise it still costs time on every picture.
 - App.fast is true while the player holds a direction: use shorter movements then.

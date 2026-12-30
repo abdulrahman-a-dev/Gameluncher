@@ -1,7 +1,7 @@
 import "fonts/onest.ttf";
 import { App, Move, Game, Place, Backdrop, Keys } from "@launcher/app.slint";
 import { Look, Bar, Notice, Popups, Launch, Empty, Nothing, Hints, Typing, Star } from "@launcher/parts.slint";
-import { GamePage } from "@launcher/page.slint";
+import { GamePage, Grip } from "@launcher/page.slint";
 export { App }
 
 component Cover {
@@ -107,7 +107,8 @@ export component Theme inherits Window {
 
     // an open game takes the right side; the covers and the bar make room
     property <bool> beside: App.open && !App.full;
-    property <length> room: self.width - 48px - (beside ? 470px : 48px);
+    property <length> panel: Math.max(420px, self.width * (App.panel > 0 ? App.panel : 0.46));
+    property <length> room: self.width - 48px - (beside ? panel + 50px : 48px);
     out property <int> columns: App.full ? 1 : Math.max(1, Math.floor((room + 22px) / (App.cover-size + 22px)));
     property <int> cols: Math.max(1, Math.floor((room + 22px) / (App.cover-size + 22px)));
     property <length> cover: (room - (cols - 1) * 22px) / cols;
@@ -154,11 +155,14 @@ export component Theme inherits Window {
     if !App.full: Rectangle {
         property <float> aside: beside ? 1 : 0;
         animate aside { duration: Move.t(500ms); easing: Move.ease; }
-        x: (parent.width - self.width) / 2 - aside * 226px;
+        x: (parent.width - self.width) / 2 - aside * (panel + 32px) / 2;
         y: parent.height - 80px; height: 56px; width: bar.preferred-width + 16px;
+        // beside the panel: first the search box gives way, then everything becomes smaller
+        property <length> free: parent.width - aside * (panel + 32px) - 32px;
+        transform-scale: Math.min(1, free / self.width);
         border-radius: 18px; background: #1b1f25f2;
         drop-shadow-blur: 40px; drop-shadow-offset-y: 14px; drop-shadow-color: #0009;
-        bar := Bar { x: 8px; y: 8px; width: self.preferred-width; }
+        bar := Bar { x: 8px; y: 8px; width: self.preferred-width; search: 210px - aside * Math.clamp(panel + 960px - root.width, 0px, 90px); }
     }
     if App.full: Hints { x: parent.width - self.preferred-width - 48px; y: parent.height - 54px; width: self.preferred-width; }
 
@@ -167,10 +171,11 @@ export component Theme inherits Window {
         property <float> t: App.open ? 1 : 0;
         animate t { duration: Move.t(App.open ? 500ms : 300ms); easing: Move.ease; }
         visible: t > 0; opacity: t;
-        x: parent.width - 436px + (1 - t) * 460px; y: 16px; width: 420px; height: parent.height - 32px;
+        x: parent.width - panel - 16px + (1 - t) * (panel + 40px); y: 16px; width: panel; height: parent.height - 32px;
         border-radius: 22px; background: Look.card;
         drop-shadow-blur: 70px; drop-shadow-offset-y: 20px; drop-shadow-color: #000a;
         Rectangle { border-radius: 22px; clip: true; GamePage { width: 100%; height: 100%; kind: "side"; window-height: root.height; } }
+        Grip { x: -7px; height: 100%; enabled: App.open; panel: root.panel; window: root.width; }
     }
     // full screen: from the bottom
     if App.full: Rectangle {

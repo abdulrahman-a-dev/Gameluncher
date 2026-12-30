@@ -102,6 +102,10 @@ export global App {
     in property <image> page-b;
     in property <bool> page-b-on;
     in property <length> page-scroll;
+    in-out property <length> page-art;   // how high and wide its trailer is, told by the page: the launcher makes the picture to fit
+    in-out property <length> page-wide;
+    in-out property <float> panel;       // the part of the window the player dragged the page to with a `Grip`, kept for each theme. 0: not dragged
+    callback keep-panel();
     in-out property <length> page-room;  // how far the page can scroll, told by the page
     in property <bool> has-trailer;
     in property <string> trailer-word: "Trailer on";

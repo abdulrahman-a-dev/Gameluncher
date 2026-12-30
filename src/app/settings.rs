@@ -49,7 +49,7 @@ pub(super) const PARTS: &[Part] = &[
     ("Themes", App::theme_lines, None),
     ("Look", App::look_lines, Some(|s, d| {
         (s.edge, s.accent, s.cover, s.row, s.names, s.hours, s.blur, s.dark, s.size) = (d.edge, d.accent, d.cover, d.row, d.names, d.hours, d.blur, d.dark, d.size);
-        (s.speed, s.calm, s.shine, s.orbit, s.camera) = (d.speed, d.calm, d.shine, d.orbit, d.camera)
+        (s.speed, s.calm, s.shine, s.orbit, s.camera, s.panels) = (d.speed, d.calm, d.shine, d.orbit, d.camera, d.panels.clone())
     })),
     ("Music and trailers", App::media_lines, Some(|s, d| {
         (s.trailer_volume, s.muted, s.music, s.music_volume, s.clicks) = (d.trailer_volume, d.muted, d.music, d.music_volume, d.clicks);

@@ -151,6 +151,7 @@ export component Bar {
     in property <color> fill: Look.fill;
     in property <color> fill-over: Look.fill-over;
     in property <bool> up: true;         // which way the sort list opens
+    in property <length> search: 210px;  // how wide the search box is
     preferred-width: row.preferred-width;
     height: 40px;
     property <int> choosing;             // 1 sort, 2 collections
@@ -163,9 +164,9 @@ export component Bar {
     row := HorizontalLayout {
         spacing: 8px;
         Rectangle {
-            width: 210px; height: 40px; border-radius: Look.corner; background: root.fill; clip: true;
+            width: root.search; height: 40px; border-radius: Look.corner; background: root.fill; clip: true;
             words := Text {
-                x: Math.min(14px, 210px - 14px - self.width); text: App.query == "" ? "Search" : App.query; color: App.query == "" ? Look.quiet : Look.ink;
+                x: Math.min(14px, root.search - 14px - self.width); text: App.query == "" ? "Search" : App.query; color: App.query == "" ? Look.quiet : Look.ink;
             }
             if App.query != "" || searching: Rectangle { x: App.query == "" ? words.x - 3px : words.x + words.width + 2px; width: 1.5px; height: 18px; background: Look.ink; }
             TouchArea { enabled: root.live; mouse-cursor: MouseCursor.text; clicked => { searching = true; } }

@@ -23,7 +23,7 @@ impl App {
     }
 
     /// The page picture of the selected game is decoded before the game is opened.
-    pub fn ready_page(&mut self) { if let Some(cut) = self.page_cut() { self.fetch_back((self.sel, cut)) } }
+    pub fn ready_page(&mut self) { self.fit_panel(); if let Some(cut) = self.page_cut() { self.fetch_back((self.sel, cut)) } }
 
     pub fn open_game(&mut self, on: bool) {
         if on == self.open || on && self.games.get(self.sel).is_none_or(|g| !g.shown) { return }
@@ -136,7 +136,28 @@ impl App {
         if self.trailer == 3 && let Some(p) = &self.player { p.send(if self.behind() || self.away || self.inst.window().is_minimized() { Cmd::Pause } else { Cmd::Play }) }
         self.tune();
     }
-    fn art_high(&self) -> f32 { let h = self.size().1; match self.opens() { Opens::Side => 300., Opens::Pop => h * 0.6, _ => h } }
+    /// The player let go of the page's edge.
+    pub fn keep_panel(&mut self) {
+        let p = self.told("panel") as f64;
+        if p > 0. { self.s.panels.insert(self.theme.clone(), p); } else { self.s.panels.remove(&self.theme); }
+        self.save();
+    }
+    /// A page at the side can have any size, and it can grow: then its pictures are made again, sharp enough.
+    fn fit_panel(&mut self) {
+        let need = self.told("page-wide").max(self.told("page-art") * 16. / 9.) * self.inst.window().scale_factor();
+        let px = [1280, 1920, 2560].into_iter().find(|&p| p as f32 >= need).unwrap_or(2560);
+        if px <= self.panel_px { return }
+        self.panel_px = px;
+        self.asked.retain(|k| k.1 != Cut::Panel);
+        // what is shown stays until the sharper one is there
+        let shown = self.page_shown;
+        self.backs.retain(|k, _| k.1 != Cut::Panel);
+        self.back_order.retain(|k| k.1 != Cut::Panel);
+        if let Some(k) = shown.filter(|k| k.1 == Cut::Panel) { self.fetch_back(k) }
+    }
+    /// What the open page says about itself.
+    pub fn told(&self, what: &str) -> f32 { match self.inst.get_global_property("App", what) { Ok(Value::Number(n)) => n as f32, _ => 0. } }
+    fn art_high(&self) -> f32 { let h = self.size().1; match self.opens() { Opens::Side | Opens::Pop => self.told("page-art"), _ => h } }
 
     // ---- the description
     fn show_about(&mut self) {
@@ -266,8 +287,9 @@ impl App {
     /// Once per picture on screen while a game is open. True while something still has to happen.
     pub fn page_frame(&mut self, now: f64, dt: f32) -> bool {
         let mut busy = false;
+        if self.open && self.page_cut() == Some(Cut::Panel) { self.fit_panel() }
         if self.page_moves {
-            let room = match self.inst.get_global_property("App", "page-room") { Ok(Value::Number(n)) => n as f32, _ => 0. };
+            let room = self.told("page-room");
             self.page.target = self.page.target.clamp(0., room);
             if self.calm { (self.page.pos, self.page.speed) = (self.page.target, 0.) }
             self.page_moves = self.page.step(dt, room, self.stiff());

@@ -53,6 +53,8 @@ pub struct Settings {
     pub row: f64,
     pub names: bool,
     pub hours: bool,
+    /// By theme: the part of the window its game page was dragged to.
+    pub panels: BTreeMap<String, f64>,
     /// Glow's background: blur in px, and how dark the layer over it is.
     pub blur: f64,
     pub dark: f64,
@@ -92,7 +94,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new(), sort: Default::default(), edge: 0, shine: false, while_playing: 0, trailers: true, trailers_only: 0, music_only: 0, clicks_only: 0, trailer_delay: 1., keep_trailers: false, music: true, music_volume: 0.3, hover_music: true, hover_trailer: false,
-            accent: -1, cover: 172., row: 210., names: true, hours: true, blur: 50., dark: 0.72, size: 1., speed: 1., calm: None, orbit: true, camera: 1, clicks: false, look_at_start: true, grid_first: [false; 3],
+            accent: -1, cover: 172., row: 210., names: true, hours: true, panels: BTreeMap::new(), blur: 50., dark: 0.72, size: 1., speed: 1., calm: None, orbit: true, camera: 1, clicks: false, look_at_start: true, grid_first: [false; 3],
             keys: BTreeMap::new(), pads: BTreeMap::new(), icons: 0, repeat_after: 0.38, repeat_every: 0.09, rumble: false, starts: 0, pad_full: false, tray: false, updates: true, backup: false, backup_to: None, sharpen: false }
     }
 }

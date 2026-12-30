@@ -89,6 +89,26 @@ component PageBtn inherits Btn {
     clicked => { App.action(does, self.mid-x, self.mid-y); }
 }
 
+// The edge of a panel, to drag it wider or narrower. Put it over that edge; the panel's width is then `App.panel` of the window, or the theme's own while that is 0.
+// A double click goes back to the theme's own width.
+export component Grip inherits TouchArea {
+    in property <length> panel;          // how wide the panel is now
+    in property <length> window;         // and the window
+    in property <length> least: 420px;
+    in property <length> most: window * 0.6;
+    in property <bool> right;            // it is the panel's right edge: the panel is at the left
+    width: 14px;
+    mouse-cursor: MouseCursor.ew-resize;
+    moved => { if self.pressed { App.panel = Math.max(least, Math.min(most, panel + (self.mouse-x - self.pressed-x) * (right ? 1 : -1))) / window; } }
+    pointer-event(e) => { if e.kind == PointerEventKind.up { App.keep-panel(); } }
+    double-clicked => { App.panel = 0; App.keep-panel(); }
+    Rectangle {
+        width: 4px; height: 56px; border-radius: 2px; background: #fff;
+        opacity: root.pressed ? 0.9 : root.has-hover ? 0.6 : 0;
+        animate opacity { duration: Move.f(150ms); }
+    }
+}
+
 export component GamePage inherits Rectangle {
     in property <string> kind: "in";     // "in" fills the window, "side" is a panel, "pop" comes from the bottom
     in property <length> window-height;
@@ -98,12 +118,16 @@ export component GamePage inherits Rectangle {
     in property <float> controls-in: 1;
     in property <length> controls-rise: 28px;
     in property <bool> live: App.open;
+    // a theme can set these three. Whatever they are, the picture is made sharp enough for it
+    in property <length> art-high: kind == "side" ? Math.max(300px, Math.min(self.width * 9 / 16, window-height * 0.55)) : window-height * 0.6; // the trailer. Not for "in", where it fills the window
+    in property <length> logo-wide: kind == "side" ? Math.min(self.width * 0.64, 300px) : kind == "in" ? Math.min(self.width * 0.36, 560px) : Math.min(self.width * 0.46, 480px); // the logo at most
+    in property <length> logo-high: kind == "side" ? 130px : art-h * (kind == "in" ? 0.3 : 0.46);
 
     property <Game> game: App.games[App.selected];
     property <bool> side: kind == "side";
     property <bool> whole: kind == "in";
     property <length> pad: side ? 24px : 64px;
-    property <length> art-h: side ? 300px : whole ? window-height : window-height * 0.6;
+    property <length> art-h: whole ? window-height : art-high;
     property <length> text: App.full ? 19px : 15px;
     property <color> ink: whole ? #fff : Look.ink;
     property <color> quiet: whole ? #ccd4da : Look.quiet;
@@ -114,9 +138,12 @@ export component GamePage inherits Rectangle {
     property <length> long: about-y + about.preferred-height;
     out property <length> content: long;
     property <length> room: Math.max(0px, long - self.height);
-    changed room => { if live { App.page-room = room; } }
-    changed live => { if live { App.page-room = room; } }
-    init => { if live { App.page-room = room; } }
+    function tell() { if live { App.page-room = room; } if live || side { App.page-art = art-h; App.page-wide = root.width; } }
+    changed room => { tell(); }
+    changed art-h => { tell(); }
+    changed width => { tell(); }
+    changed live => { tell(); }
+    init => { tell(); }
 
     clip: true;
     TouchArea { scroll-event(e) => { App.page-wheel(e.delta-y); return EventResult.accept; } }
@@ -133,8 +160,8 @@ export component GamePage inherits Rectangle {
             }
             Rectangle { background: whole ? @linear-gradient(180deg, #0c101300 52%, #0c1013e0 92%, #0c1013 100%) : @linear-gradient(180deg, #0000 40%, #000b 100%); }
             Image {
-                property <length> most-w: side ? root.width * 0.64 : whole ? Math.min(root.width * 0.36, 560px) : Math.min(root.width * 0.46, 480px);
-                property <length> most-h: art-h * (whole ? 0.3 : 0.46);
+                property <length> most-w: logo-wide;
+                property <length> most-h: logo-high;
                 source: game.logo;
                 // never larger than it is
                 width: Math.min(most-w, self.source.width * 1px); height: Math.min(most-h, self.source.height * 1px);
