@@ -243,7 +243,7 @@ impl App {
     fn stiff(&self) -> f32 { Camera::W * [0.65, 1., 1.6][self.s.camera.min(2) as usize] * self.s.speed as f32 }
     /// A small sound and a push in the controller, if wanted. 0: moved, 1: opened.
     fn feel(&self, n: usize) {
-        if self.s.clicks { shell::sound(n) }
+        if self.s.clicks_in(self.full) { shell::sound(n) }
         if n == 1 && self.s.rumble && self.pad { input::rumble() }
     }
     /// How many times larger than for the mockup's sizes a cover has to be made to stay sharp.

@@ -33,6 +33,10 @@ pub struct Settings {
     /// What the launcher does while a game runs: 0 close, 1 minimize, 2 stay
     pub while_playing: u8,
     pub trailers: bool,
+    /// Where trailers, music and small sounds are on: 0 everywhere, 1 only in a window, 2 only in full screen
+    pub trailers_only: u8,
+    pub music_only: u8,
+    pub clicks_only: u8,
     /// Seconds on a game before its trailer starts.
     pub trailer_delay: f64,
     /// Save each trailer that was watched, instead of streaming it again.
@@ -87,11 +91,17 @@ pub struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new(), sort: Default::default(), edge: 0, shine: false, while_playing: 0, trailers: true, trailer_delay: 1., keep_trailers: false, music: true, music_volume: 0.3, hover_music: true, hover_trailer: false,
+        Self { theme_normal: "glow".into(), theme_full: "slices".into(), trailer_volume: 0.6, muted: true, window: None, full: false, selected: String::new(), sort: Default::default(), edge: 0, shine: false, while_playing: 0, trailers: true, trailers_only: 0, music_only: 0, clicks_only: 0, trailer_delay: 1., keep_trailers: false, music: true, music_volume: 0.3, hover_music: true, hover_trailer: false,
             accent: -1, cover: 172., row: 210., names: true, hours: true, blur: 50., dark: 0.72, size: 1., speed: 1., calm: None, orbit: true, camera: 1, clicks: false, look_at_start: true, grid_first: [false; 3],
             keys: BTreeMap::new(), pads: BTreeMap::new(), icons: 0, repeat_after: 0.38, repeat_every: 0.09, rumble: false, starts: 0, pad_full: false, tray: false, updates: true, backup: false, backup_to: None, sharpen: false }
     }
 }
+impl Settings {
+    pub fn trailers_in(&self, full: bool) -> bool { self.trailers && here(self.trailers_only, full) }
+    pub fn music_in(&self, full: bool) -> bool { self.music && here(self.music_only, full) }
+    pub fn clicks_in(&self, full: bool) -> bool { self.clicks && here(self.clicks_only, full) }
+}
+fn here(only: u8, full: bool) -> bool { only == 0 || (only == 2) == full }
 /// Where the window was, in physical pixels, when it was neither maximized nor full screen.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
 #[serde(default)]
@@ -227,6 +237,14 @@ pub fn only_copy(again: impl Fn() + Send + 'static, leave: impl Fn() + Send + 's
 mod tests {
     use super::*;
 
+    #[test]
+    fn sounds_are_on_where_they_are_wanted() {
+        // a file from before there was a choice
+        let mut s: Settings = serde_json::from_str(r#"{"music":true,"trailers":false}"#).unwrap();
+        assert_eq!([s.music_in(false), s.music_in(true), s.trailers_in(false), s.trailers_in(true)], [true, true, false, false]);
+        (s.music_only, s.clicks, s.clicks_only) = (1, true, 2);
+        assert_eq!([s.music_in(false), s.music_in(true), s.clicks_in(false), s.clicks_in(true)], [true, false, false, true]);
+    }
     #[test]
     fn settings_survive_damage() {
         let d = std::env::temp_dir().join(format!("gameluncher-test-{}", std::process::id()));

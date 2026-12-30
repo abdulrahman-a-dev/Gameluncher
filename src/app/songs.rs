@@ -5,7 +5,7 @@ use std::sync::{Arc, atomic::{AtomicBool, AtomicU32, Ordering::Relaxed}, mpsc::S
 
 #[derive(Default)]
 pub struct Tunes {
-    out: Option<Sender<Ask>>, now: Option<(String, f64)>, pub due: f64,
+    out: Option<Sender<Ask>>, pub now: Option<(String, f64)>, pub due: f64,
     songs: Vec<Song>, rows: Rc<VecModel<Value>>, round: u32, words: String, note: String, button: &'static str,
     /// The song that is tried, and its file once it is here.
     listen: Option<(usize, Option<String>)>, saving: Option<String>,
@@ -34,7 +34,7 @@ impl App {
         let want = match &self.tunes.listen {
             _ if away => None,
             Some((_, file)) => file.clone().map(|f| (f, 0.7)),
-            None if (self.open || self.full && self.s.hover_music) && self.keep && self.s.music && !loud => self.lib.games.get(self.sel).filter(|g| !g.no_music && g.music.is_some()).and_then(|_| music::kept(self.files(self.sel).dir())).map(|p| (p.display().to_string(), self.s.music_volume)),
+            None if (self.open || self.full && self.s.hover_music) && self.keep && self.s.music_in(self.full) && !loud => self.lib.games.get(self.sel).filter(|g| !g.no_music && g.music.is_some()).and_then(|_| music::kept(self.files(self.sel).dir())).map(|p| (p.display().to_string(), self.s.music_volume)),
             None => None,
         };
         if want == self.tunes.now { return }

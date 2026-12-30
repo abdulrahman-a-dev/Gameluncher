@@ -224,6 +224,7 @@ Closing plays the same thing backwards in 560 ms, ending on the same slice.
 |---|---|---|
 | ![Edit art](shots/13-edit-art.jpg) | ![Edit music](shots/16-edit-music.jpg) | ![Volume](shots/17-volume-slider.jpg) |
 
+- **Music, Trailers and Small sounds** (Settings > Music and trailers) are each Off, Window, Full screen or Both (owner, 2026-12-30).
 - In normal mode a pop-up grows out of the button that opened it, from 20% size to full in 550 ms (spring), and shrinks back in 300 ms; the screen behind darkens to 60% black in 300 ms. In full screen it rises from the bottom in 600 ms (ease). A click outside, the X, Esc or B closes it.
 - **Add games** lists everything found. "Ready" games need nothing. "Not sure" games come first and must be answered. The button says "Choose for 2 more", then "Add all 5". Rows rise in one after another, 120 ms apart.
   - Added while building (proposed): pointing at "Ready" or "Not sure" shows **Leave out**, and a game left out is not offered again. The bottom of the pop-up, always in view, holds the game folders (click to take one off), folders found on this PC to add with one click, and "Choose a folder". The Add games button in the bar shows how many new games wait.

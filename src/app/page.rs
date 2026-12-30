@@ -28,7 +28,7 @@ impl App {
     pub fn open_game(&mut self, on: bool) {
         if on == self.open || on && self.games.get(self.sel).is_none_or(|g| !g.shown) { return }
         // a trailer that already plays behind the list goes on behind the page
-        let going = (on && self.full && self.s.hover_trailer && self.trailer == 3 && self.clip.is_none()).then_some(self.opened_at);
+        let going = (on && self.full && self.s.hover_trailer && self.s.trailers_in(true) && self.trailer == 3 && self.clip.is_none()).then_some(self.opened_at);
         self.open = on;
         self.set("glide", num(500.));
         self.glide_until = self.now() + 0.6 / self.pace() as f64;
@@ -105,7 +105,7 @@ impl App {
     /// The address of a game's trailer. Some(None): it has none. None: Steam is being asked.
     fn trailer_of(&mut self, i: usize) -> Option<Option<String>> {
         let g = &self.lib.games[i];
-        if g.no_trailer || !self.s.trailers { return Some(None) }
+        if g.no_trailer || !self.s.trailers_in(self.full) { return Some(None) }
         let (Some(id), game, files) = (g.steam, g.id, self.files(i)) else { return Some(None) };
         if self.keep && trailer::kept(files.dir()) { return Some(trailer::address(data::dir().join("art"), game)) }
         if let Some(t) = self.trailers.get(&id) { return Some(t.clone()) }

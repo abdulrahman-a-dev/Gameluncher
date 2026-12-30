@@ -23,6 +23,10 @@ pub fn button(label: &str, note: &str, word: &str, act: impl Fn(&mut App) + 'sta
 pub fn info(label: &str, note: &str) -> Line { choice(label, note, [""; 0], -1, |_, _| {}) }
 /// One button that says how it is now.
 pub fn switch(label: &str, note: &str, on: bool, act: impl Fn(&mut App, bool) + 'static) -> Line { choice(label, note, [if on { "On" } else { "Off" }], -1, move |a, _| act(a, !on)) }
+/// Off, or on in a window, in full screen or in both.
+fn places(label: &str, on: bool, only: u8, of: fn(&mut Settings) -> (&mut bool, &mut u8)) -> Line {
+    choice(label, "", ["Off", "Window", "Full screen", "Both"], if !on { 0 } else if only == 0 { 3 } else { only as i32 }, move |a, k| { let (on, only) = of(&mut a.s); (*on, *only) = (k > 0, k as u8 % 3) })
+}
 /// Hears every change at once, so it needs no Enter. It must not dress the lines: the player is still typing.
 pub fn paste(label: &str, note: &str, now: &str, dots: bool, act: impl Fn(&mut App, String) + 'static) -> Line { Line::new(label, note, Kind::Paste(now.into(), dots), move |a, g| if let Got::Text(t) = g { act(a, t) }) }
 /// A field with a button beside it. Hears every change like `paste`, and the button as `Got::Pick`.
@@ -49,6 +53,7 @@ pub(super) const PARTS: &[Part] = &[
     })),
     ("Music and trailers", App::media_lines, Some(|s, d| {
         (s.trailer_volume, s.muted, s.music, s.music_volume, s.clicks) = (d.trailer_volume, d.muted, d.music, d.music_volume, d.clicks);
+        (s.trailers_only, s.music_only, s.clicks_only) = (d.trailers_only, d.music_only, d.clicks_only);
         (s.trailers, s.trailer_delay, s.keep_trailers, s.hover_music, s.hover_trailer) = (d.trailers, d.trailer_delay, d.keep_trailers, d.hover_music, d.hover_trailer)
     })),
     ("Controls", App::control_lines, Some(|s, d| (s.icons, s.repeat_after, s.repeat_every, s.rumble, s.keys, s.pads) = (d.icons, d.repeat_after, d.repeat_every, d.rumble, d.keys, d.pads))),
@@ -86,11 +91,11 @@ impl App {
         let (note, word) = match &self.tunes.all { Some((n, of, _)) => (format!("{n} of {of} games"), "Stop"), None => (String::new(), "Download") };
         vec![
             head("Music"),
-            switch("Music", "", self.s.music, |a, on| a.s.music = on),
+            places("Music", self.s.music, self.s.music_only, |s| (&mut s.music, &mut s.music_only)),
             step("Volume", "", percent(self.s.music_volume), |a, by| a.s.music_volume = go(a.s.music_volume, by * 0.1, 0.1, 1.)),
             switch("Play while choosing in full screen", "", self.s.hover_music, |a, on| a.s.hover_music = on),
             head("Trailers"),
-            switch("Trailers", "", self.s.trailers, |a, on| a.s.trailers = on),
+            places("Trailers", self.s.trailers, self.s.trailers_only, |s| (&mut s.trailers, &mut s.trailers_only)),
             switch("Sound", "", !self.s.muted, |a, on| a.s.muted = !on),
             step("Volume", "", percent(self.s.trailer_volume), |a, by| a.s.trailer_volume = go(a.s.trailer_volume, by * 0.1, 0.1, 1.)),
             step("Start after", "", format!("{} s", self.s.trailer_delay), |a, by| a.s.trailer_delay = go(a.s.trailer_delay, by * 0.5, 0.5, 5.)),
@@ -99,7 +104,7 @@ impl App {
             head("Every game"),
             button("All trailers and music", &note, word, App::download_all),
             head("Launcher"),
-            switch("Small sounds", "", self.s.clicks, |a, on| a.s.clicks = on),
+            places("Small sounds", self.s.clicks, self.s.clicks_only, |s| (&mut s.clicks, &mut s.clicks_only)),
         ]
     }
     fn library_lines(&self) -> Vec<Line> {
@@ -329,7 +334,7 @@ impl App {
         if new.sort != old.sort { self.sort(new.sort as i32) }
         if self.full && new.theme_full != old.theme_full || !self.full && new.theme_normal != old.theme_normal { self.mode(self.full) }
         if (new.muted, new.trailer_volume) != (old.muted, old.trailer_volume) { self.muted = new.muted; self.sound() }
-        if new.trailers != old.trailers { self.page_game() }
+        if new.trailers_in(self.full) != old.trailers_in(self.full) { self.page_game() }
         if (new.hover_music, new.hover_trailer) != (old.hover_music, old.hover_trailer) { self.rest() }
         if new.tray != old.tray && !self.driven { shell::tray(new.tray) }
         self.tune();

@@ -172,7 +172,7 @@ pub fn drive() {
                 "tab" => { app(|a| { let (x, y) = a.size(); if !a.popup_on { a.action("edit", [x / 2., y / 2.]) } a.edit_tab(n(1) as usize) }); }
                 "theme" => { app(|a| a.add_theme(w[1..].join(" ").into())); }
                 "close" => win.window().dispatch_event(E::CloseRequested),
-                "state" => { app(|a| println!("theme {} full {} open {} peek {} game {} focus {:?} layer {} count {} camera {:.0} page {:.0}", a.theme, a.full, a.open, a.peek, a.lib.games[a.sel].name, a.focus, a.layer(), a.count, a.camera.pos, a.page.pos)); }
+                "state" => { app(|a| println!("theme {} full {} open {} peek {} game {} focus {:?} layer {} count {} camera {:.0} page {:.0} trailer {} music {}", a.theme, a.full, a.open, a.peek, a.lib.games[a.sel].name, a.focus, a.layer(), a.count, a.camera.pos, a.page.pos, a.trailer, a.tunes.now.is_some())); }
                 "sync" => { app(|a| a.sync_saves(true)); }
                 "newer" => { app(|a| a.pretend_newer()); }
                 "cloud" => { app(|a| a.cloud_is(n(1) as i32)); }
